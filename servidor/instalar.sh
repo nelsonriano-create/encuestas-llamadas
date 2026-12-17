@@ -1,0 +1,134 @@
+#!/bin/bash
+# =====================================================================
+# Instala todo en un servidor Ubuntu 24.04 limpio (como root):
+#   Asterisk (WebRTC + troncal Liwa + grabación), nginx (app + HTTPS),
+#   certificado Let's Encrypt, firewall y copia de seguridad opcional.
+# Uso:  cd encuestas-llamadas/servidor && cp config.env.ejemplo config.env
+#       nano config.env && sudo bash instalar.sh
+# Se puede volver a correr para aplicar cambios (no borra grabaciones).
+# =====================================================================
+set -euo pipefail
+cd "$(dirname "$0")"
+RAIZ=$(cd .. && pwd)
+[ -f config.env ] || { echo "Falta servidor/config.env (copie config.env.ejemplo)"; exit 1; }
+set -a; source ./config.env; set +a
+: "${DOMINIO:?}" "${CORREO_CERT:?}" "${SUPABASE_URL:?}" "${SUPABASE_ANON_KEY:?}" "${LIWA_HOST:?}" "${LIWA_DID:?}"
+LIWA_PUERTO=${LIWA_PUERTO:-5060}; N_ENCUESTADORES=${N_ENCUESTADORES:-6}; PREFIJO=${PREFIJO:-}
+
+echo "==> Paquetes"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -q
+apt-get install -y -q asterisk asterisk-core-sounds-en-gsm nginx certbot lame ufw rclone openssl curl
+
+IP_PUBLICA=$(curl -4 -s https://api.ipify.org)
+echo "    IP pública: $IP_PUBLICA"
+
+echo "==> Secretos (se conservan entre reinstalaciones)"
+mkdir -p /etc/encuestas && chmod 700 /etc/encuestas
+[ -f /etc/encuestas/secreto ] || openssl rand -hex 24 > /etc/encuestas/secreto
+SECRETO=$(cat /etc/encuestas/secreto)
+CRED=/etc/encuestas/cuentas-sip.txt
+touch "$CRED"; chmod 600 "$CRED"
+for i in $(seq 1 "$N_ENCUESTADORES"); do
+  grep -q "^enc$i " "$CRED" || echo "enc$i $(openssl rand -hex 10)" >> "$CRED"
+done
+
+echo "==> Asterisk"
+reemplazar() {
+  sed -e "s|__IP_PUBLICA__|$IP_PUBLICA|g" -e "s|__LIWA_HOST__|$LIWA_HOST|g" \
+      -e "s|__LIWA_PUERTO__|$LIWA_PUERTO|g" -e "s|__LIWA_DID__|$LIWA_DID|g" \
+      -e "s|__PREFIJO__|$PREFIJO|g" -e "s|__LIWA_USUARIO__|${LIWA_USUARIO:-}|g" \
+      -e "s|__LIWA_CLAVE__|${LIWA_CLAVE:-}|g" "$1"
+}
+[ -d /etc/asterisk.original ] || cp -a /etc/asterisk /etc/asterisk.original
+for f in pjsip.conf extensions.conf http.conf rtp.conf logger.conf; do
+  reemplazar "$RAIZ/asterisk/$f" > /etc/asterisk/$f
+done
+if [ -n "${LIWA_USUARIO:-}" ]; then   # autenticación por usuario/clave
+  sed -i -e 's/^;outbound_auth=liwa-auth/outbound_auth=liwa-auth/' \
+         -e '/^;\[liwa-auth\]/,/^;password=/ s/^;//' \
+         -e '/^;\[liwa-reg\]/,/^;retry_interval=/ s/^;//' /etc/asterisk/pjsip.conf
+fi
+{
+  echo "; generado por instalar.sh — una cuenta por encuestador"
+  while read -r u c; do
+    printf '\n[%s](webrtc-endpoint)\nauth=%s\naors=%s\ncallerid=%s <%s>\n[%s](webrtc-auth)\nusername=%s\npassword=%s\n[%s](webrtc-aor)\n' \
+      "$u" "$u" "$u" "$u" "$u" "$u" "$u" "$c" "$u"
+  done < "$CRED"
+} > /etc/asterisk/pjsip_encuestadores.conf
+cat > /etc/asterisk/modules.conf <<'MOD'
+[modules]
+autoload=yes
+noload => chan_sip.so
+noload => chan_iax2.so
+noload => chan_skinny.so
+noload => chan_mgcp.so
+noload => chan_unistim.so
+noload => cdr_radius.so
+noload => cel_radius.so
+MOD
+chown -R asterisk:asterisk /etc/asterisk
+install -m 755 "$RAIZ/servidor/post-grabacion.sh" /usr/local/bin/post-grabacion.sh
+mkdir -p /var/grabaciones
+chown asterisk:asterisk /var/grabaciones && chmod 755 /var/grabaciones
+systemctl enable asterisk && systemctl restart asterisk
+
+echo "==> App web"
+mkdir -p /opt/encuestas
+rm -rf /opt/encuestas/web && cp -a "$RAIZ/web" /opt/encuestas/web
+cat > /opt/encuestas/web/config.js <<CFG
+window.CONFIG = {
+  SUPABASE_URL: "$SUPABASE_URL",
+  SUPABASE_ANON_KEY: "$SUPABASE_ANON_KEY",
+  SIP_DOMINIO: "$DOMINIO",
+  SIP_WSS: "wss://$DOMINIO/ws",
+  META_EFECTIVAS: 800
+};
+CFG
+
+echo "==> HTTPS"
+if [ ! -f /etc/letsencrypt/live/$DOMINIO/fullchain.pem ]; then
+  rm -f /etc/nginx/sites-enabled/default
+  cat > /etc/nginx/sites-enabled/acme <<ACME
+server { listen 80; server_name $DOMINIO; location /.well-known/acme-challenge/ { root /var/www/html; } }
+ACME
+  systemctl reload nginx || systemctl restart nginx
+  certbot certonly --webroot -w /var/www/html -d "$DOMINIO" -m "$CORREO_CERT" --agree-tos -n
+  rm -f /etc/nginx/sites-enabled/acme
+fi
+sed -e "s|__DOMINIO__|$DOMINIO|g" -e "s|__SECRETO__|$SECRETO|g" "$RAIZ/servidor/nginx-encuestas.conf" > /etc/nginx/sites-available/encuestas
+ln -sf /etc/nginx/sites-available/encuestas /etc/nginx/sites-enabled/encuestas
+rm -f /etc/nginx/sites-enabled/default
+nginx -t && systemctl reload nginx
+mkdir -p /etc/letsencrypt/renewal-hooks/deploy
+printf '#!/bin/sh\nsystemctl reload nginx\n' > /etc/letsencrypt/renewal-hooks/deploy/nginx.sh
+chmod +x /etc/letsencrypt/renewal-hooks/deploy/nginx.sh
+
+echo "==> Firewall"
+ufw --force reset >/dev/null
+ufw default deny incoming; ufw default allow outgoing
+ufw allow 22/tcp; ufw allow 80/tcp; ufw allow 443/tcp
+ufw allow 10000:10200/udp            # audio (RTP)
+if [ -n "${LIWA_IP:-}" ]; then
+  for ip in $LIWA_IP; do ufw allow from "$ip" to any port 5060 proto udp; done
+else
+  ufw allow 5060/udp
+fi
+ufw --force enable
+
+echo "==> Copia diaria a Google Drive (solo si existe el remoto rclone 'drive')"
+cat > /etc/cron.d/encuestas-respaldo <<'CRON'
+30 23 * * * root rclone listremotes 2>/dev/null | grep -q '^drive:' && rclone copy /var/grabaciones drive:grabaciones-encuestas --include '*.mp3' >> /var/log/encuestas-respaldo.log 2>&1
+CRON
+
+echo
+echo "====================================================================="
+echo " LISTO. Pasos que faltan:"
+echo " 1) En Supabase > SQL Editor ejecute:"
+echo "    insert into enc_config_privada values ('secure_link_secreto','$SECRETO')"
+echo "      on conflict (clave) do update set valor = excluded.valor;"
+echo " 2) Cuentas SIP para asignar a cada encuestador (pestaña Equipo de la app):"
+cat "$CRED" | sed 's/^/      /'
+echo " 3) Si Liwa autentica por IP, deles esta IP: $IP_PUBLICA"
+echo " 4) Abra https://$DOMINIO"
+echo "====================================================================="

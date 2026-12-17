@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Encuestas telefónicas</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="config.js"></script>
+  <script src="vendor/supabase.js"></script>
+  <script src="vendor/jssip.min.js"></script>
+  <script src="vendor/xlsx.full.min.js"></script>
+</head>
+<body>
+  <!-- ============ LOGIN ============ -->
+  <section id="vista-login" class="login" hidden>
+    <form id="form-login" class="tarjeta">
+      <h1>Encuestas telefónicas</h1>
+      <label>Correo <input type="email" id="login-correo" required autocomplete="username"></label>
+      <label>Contraseña <input type="password" id="login-clave" required autocomplete="current-password"></label>
+      <button type="submit" class="primario">Entrar</button>
+      <p id="login-error" class="error"></p>
+    </form>
+  </section>
+
+  <!-- ============ APP ============ -->
+  <div id="app" hidden>
+    <header>
+      <strong>Encuestas</strong>
+      <nav id="pestanas">
+        <button data-vista="llamar" class="activa">Llamar</button>
+        <button data-vista="mis-casos">Mis casos</button>
+        <button data-vista="avance" class="sup">Avance</button>
+        <button data-vista="llamadas" class="sup">Llamadas</button>
+        <button data-vista="casos" class="sup">Casos</button>
+        <button data-vista="equipo" class="sup">Equipo</button>
+        <button data-vista="instrumento" class="sup">Instrumento</button>
+      </nav>
+      <span id="estado-sip" class="sip desconectado" title="Estado del teléfono">● Teléfono</span>
+      <span id="usuario-nombre"></span>
+      <button id="btn-salir" class="enlace">Salir</button>
+    </header>
+
+    <!-- Llamar -->
+    <main id="vista-llamar" class="vista">
+      <div class="col-caso">
+        <div class="tarjeta" id="panel-caso">
+          <div class="vacio" id="sin-caso">
+            <p>No hay un caso abierto.</p>
+            <button id="btn-siguiente" class="primario grande">Tomar siguiente caso</button>
+          </div>
+          <div id="con-caso" hidden>
+            <div class="caso-id" id="caso-id"></div>
+            <div id="caso-nombre"></div>
+            <div class="caso-datos" id="caso-datos"></div>
+            <label>Teléfono a marcar
+              <select id="caso-telefono"></select>
+            </label>
+            <div class="llamada">
+              <div id="llamada-estado" class="llamada-estado">Lista para llamar</div>
+              <div id="llamada-tiempo" class="tiempo">00:00</div>
+              <div class="botones">
+                <button id="btn-llamar" class="verde grande">📞 Llamar</button>
+                <button id="btn-colgar" class="rojo grande" disabled>Colgar</button>
+                <button id="btn-silencio" disabled>Silenciar</button>
+              </div>
+            </div>
+            <div class="historial"><h4>Intentos anteriores</h4><ul id="caso-historial"></ul></div>
+          </div>
+        </div>
+
+        <div class="tarjeta" id="panel-cierre" hidden>
+          <h3>Cerrar intento</h3>
+          <label>Resultado
+            <select id="cierre-resultado">
+              <option value="">— elegir —</option>
+              <option value="efectiva">Efectiva (encuesta completa)</option>
+              <option value="no_contesta">No contesta</option>
+              <option value="ocupado">Ocupado</option>
+              <option value="buzon">Buzón de voz / apagado</option>
+              <option value="rellamar">Rellamar (pidió otra hora / se cortó)</option>
+              <option value="incompleta">Incompleta (abandonó, no volver a llamar)</option>
+              <option value="rechazo">Rechazo / no acepta</option>
+              <option value="numero_errado">Número errado o inexistente</option>
+              <option value="fuera_de_muestra">No es la persona / fuera de muestra</option>
+            </select>
+          </label>
+          <label id="cierre-rellamar-l" hidden>Rellamar el
+            <input type="datetime-local" id="cierre-rellamar">
+          </label>
+          <label>Notas <textarea id="cierre-notas" rows="2"></textarea></label>
+          <button id="btn-cerrar" class="primario">Guardar y cerrar caso</button>
+          <p id="cierre-error" class="error"></p>
+        </div>
+
+        <details class="tarjeta diagnostico">
+          <summary>Pruebas de audio</summary>
+          <p>Use estas pruebas para verificar la diadema antes de empezar.</p>
+          <button id="btn-prueba-eco">Prueba de eco</button>
+          <button id="btn-prueba-grab">Prueba de grabación</button>
+          <button id="btn-prueba-colgar">Colgar prueba</button>
+          <p id="prueba-estado"></p>
+        </details>
+      </div>
+
+      <div class="col-form tarjeta">
+        <div class="form-cabecera">
+          <h2 id="form-titulo">Formulario</h2>
+          <span id="form-progreso"></span>
+        </div>
+        <div id="formulario"><p class="vacio">Abra un caso para ver el cuestionario.</p></div>
+      </div>
+    </main>
+
+    <!-- Mis casos -->
+    <main id="vista-mis-casos" class="vista" hidden>
+      <div class="tarjeta ancho">
+        <h2>Mis casos</h2>
+        <div class="filtros">
+          <select id="mis-filtro"><option value="">Todos</option><option value="activos" selected>Por llamar</option>
+            <option value="efectiva">Efectivas</option><option value="cerrados">Cerrados no efectivos</option></select>
+          <button id="mis-recargar">Recargar</button>
+        </div>
+        <table class="tabla" id="tabla-mis-casos"></table>
+      </div>
+    </main>
+
+    <!-- Avance -->
+    <main id="vista-avance" class="vista" hidden>
+      <div class="tarjeta ancho">
+        <div class="form-cabecera"><h2>Avance de la campaña</h2><button id="avance-recargar">Actualizar</button></div>
+        <div class="kpis" id="kpis"></div>
+        <div class="barra"><div id="barra-meta"></div></div>
+        <h3>Por encuestador</h3>
+        <table class="tabla" id="tabla-avance"></table>
+        <h3>Estado de los casos</h3>
+        <table class="tabla" id="tabla-estados"></table>
+      </div>
+    </main>
+
+    <!-- Llamadas -->
+    <main id="vista-llamadas" class="vista" hidden>
+      <div class="tarjeta ancho">
+        <h2>Llamadas y grabaciones</h2>
+        <div class="filtros">
+          <input id="ll-caso" placeholder="ID de caso">
+          <select id="ll-encuestador"><option value="">Todos los encuestadores</option></select>
+          <select id="ll-resultado"><option value="">Todos los resultados</option><option>efectiva</option><option>no_contesta</option>
+            <option>ocupado</option><option>buzon</option><option>rellamar</option><option>incompleta</option><option>rechazo</option>
+            <option>numero_errado</option><option>fuera_de_muestra</option></select>
+          <input type="date" id="ll-fecha">
+          <button id="ll-buscar" class="primario">Buscar</button>
+        </div>
+        <audio id="reproductor" controls hidden></audio>
+        <p id="reproductor-titulo"></p>
+        <table class="tabla" id="tabla-llamadas"></table>
+      </div>
+    </main>
+
+    <!-- Casos -->
+    <main id="vista-casos" class="vista" hidden>
+      <div class="tarjeta ancho">
+        <h2>Base de casos</h2>
+        <p>Suba un Excel o CSV con columnas <code>id</code>, <code>telefono</code> y opcionales <code>telefono2</code>,
+          <code>nombre</code>, <code>asignado</code> (correo del encuestador). Las demás columnas se guardan como datos del caso.
+          Si un ID ya existe, se actualiza.</p>
+        <input type="file" id="casos-archivo" accept=".xlsx,.xls,.csv">
+        <button id="casos-subir" class="primario" disabled>Cargar casos</button>
+        <p id="casos-msg"></p>
+        <hr>
+        <button id="casos-repartir">Repartir casos sin asignar entre encuestadores activos</button>
+        <button id="casos-exportar" class="primario">⬇ Exportar todo a Excel</button>
+        <p id="casos-msg2"></p>
+      </div>
+    </main>
+
+    <!-- Equipo -->
+    <main id="vista-equipo" class="vista" hidden>
+      <div class="tarjeta ancho">
+        <h2>Equipo</h2>
+        <p>Para crear un usuario: en Supabase, <em>Authentication → Users → Add user</em> (marque “Auto confirm”).
+          Aparecerá aquí; asígnele rol y una cuenta SIP (enc1, enc2…) con la clave que imprimió el instalador.</p>
+        <table class="tabla" id="tabla-equipo"></table>
+      </div>
+    </main>
+
+    <!-- Instrumento -->
+    <main id="vista-instrumento" class="vista" hidden>
+      <div class="tarjeta ancho">
+        <h2>Instrumento</h2>
+        <p id="instr-actual"></p>
+        <p>Suba el cuestionario en <strong>JSON</strong> (formato de esta app) o <strong>XLSForm</strong> (.xlsx con hojas
+          <code>survey</code> y <code>choices</code>, como en KoboToolbox). La pregunta de consentimiento se agrega
+          sola al inicio si no existe una con id <code>consentimiento</code>.</p>
+        <input type="file" id="instr-archivo" accept=".json,.xlsx">
+        <button id="instr-activar" class="primario" disabled>Guardar y activar</button>
+        <p id="instr-msg" class="error"></p>
+        <h3>Vista previa</h3>
+        <div id="instr-preview" class="tarjeta"></div>
+      </div>
+    </main>
+  </div>
+
+  <audio id="audio-remoto" autoplay></audio>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

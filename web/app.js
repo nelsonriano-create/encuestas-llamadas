@@ -1,0 +1,579 @@
+// =====================================================================
+// App de encuestas telefónicas con grabación (Supabase + JsSIP/Asterisk)
+// =====================================================================
+import * as F from './formulario.js';
+
+const C = window.CONFIG || {};
+const sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_ANON_KEY);
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ETQ = {
+  pendiente: 'Pendiente', en_curso: 'En curso', efectiva: 'Efectiva', no_contesta: 'No contesta', ocupado: 'Ocupado',
+  buzon: 'Buzón', rellamar: 'Rellamar', incompleta: 'Incompleta', rechazo: 'Rechazo', numero_errado: 'Número errado',
+  fuera_de_muestra: 'Fuera de muestra'
+};
+const fmtFecha = t => t ? new Date(t).toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'short', timeStyle: 'short' }) : '';
+const fmtDur = s => s == null ? '' : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+const S = {
+  perfil: null, instrumento: null, ua: null,
+  caso: null, resp: {}, llamada: null, sesion: null, sesionPrueba: null, cronometro: null,
+  llamadaAbierta: false   // hay un intento registrado pendiente de cierre
+};
+
+// ====================================================================
+// Sesión
+// ====================================================================
+async function iniciar() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return mostrarLogin();
+  const { data: perfil, error } = await sb.from('enc_perfiles').select('*').eq('id', session.user.id).single();
+  if (error || !perfil || !perfil.activo) {
+    alert('Su usuario no tiene perfil activo. Pida al supervisor que lo active.');
+    await sb.auth.signOut(); return mostrarLogin();
+  }
+  S.perfil = perfil;
+  $('vista-login').hidden = true; $('app').hidden = false;
+  $('usuario-nombre').textContent = perfil.nombre || perfil.correo;
+  document.querySelectorAll('.sup').forEach(b => b.hidden = perfil.rol !== 'supervisor');
+  await cargarInstrumento();
+  conectarSIP();
+  restaurarBorrador();
+}
+function mostrarLogin() { $('app').hidden = true; $('vista-login').hidden = false; }
+
+$('form-login').onsubmit = async ev => {
+  ev.preventDefault(); $('login-error').textContent = '';
+  const { error } = await sb.auth.signInWithPassword({ email: $('login-correo').value.trim(), password: $('login-clave').value });
+  if (error) { $('login-error').textContent = 'Correo o contraseña incorrectos.'; return; }
+  iniciar();
+};
+$('btn-salir').onclick = async () => {
+  if (S.llamadaAbierta && !confirm('Tiene un intento sin cerrar. ¿Salir de todas formas?')) return;
+  try { S.ua && S.ua.stop(); } catch { }
+  await sb.auth.signOut(); location.reload();
+};
+window.addEventListener('beforeunload', e => { if (S.sesion || S.llamadaAbierta) { e.preventDefault(); e.returnValue = ''; } });
+
+// ====================================================================
+// Pestañas
+// ====================================================================
+document.querySelectorAll('#pestanas button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#pestanas button').forEach(x => x.classList.toggle('activa', x === b));
+  document.querySelectorAll('.vista').forEach(v => v.hidden = v.id !== 'vista-' + b.dataset.vista);
+  const carga = { 'mis-casos': cargarMisCasos, avance: cargarAvance, llamadas: cargarLlamadas, equipo: cargarEquipo, instrumento: mostrarInstrumento }[b.dataset.vista];
+  carga && carga();
+});
+
+// ====================================================================
+// Teléfono (JsSIP → Asterisk por WebSocket seguro)
+// ====================================================================
+function estadoSIP(clase, texto) { const e = $('estado-sip'); e.className = 'sip ' + clase; e.textContent = '● ' + texto; }
+
+function conectarSIP() {
+  const p = S.perfil;
+  if (!p.sip_usuario || !p.sip_clave) { estadoSIP('desconectado', 'Sin cuenta SIP'); return; }
+  if (!C.SIP_WSS) { estadoSIP('desconectado', 'Falta SIP_WSS en config.js'); return; }
+  JsSIP.debug.disable('JsSIP:*');
+  const ua = new JsSIP.UA({
+    sockets: [new JsSIP.WebSocketInterface(C.SIP_WSS)],
+    uri: `sip:${p.sip_usuario}@${C.SIP_DOMINIO}`,
+    password: p.sip_clave, display_name: p.sip_usuario,
+    register: true, session_timers: false, connection_recovery_min_interval: 2, connection_recovery_max_interval: 15
+  });
+  ua.on('connecting', () => estadoSIP('conectando', 'Conectando…'));
+  ua.on('registered', () => estadoSIP('conectado', 'Teléfono listo'));
+  ua.on('unregistered', () => estadoSIP('desconectado', 'Teléfono desconectado'));
+  ua.on('registrationFailed', e => estadoSIP('desconectado', 'Error de registro: ' + (e.cause || '')));
+  ua.on('disconnected', () => estadoSIP('desconectado', 'Sin conexión al servidor'));
+  ua.on('newRTCSession', e => { if (e.originator === 'remote') e.session.terminate({ status_code: 486 }); });
+  ua.start();
+  S.ua = ua;
+}
+
+function opcionesLlamada(cabeceras, eventos) {
+  return {
+    eventHandlers: eventos,
+    extraHeaders: cabeceras,
+    mediaConstraints: { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false },
+    pcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }], rtcpMuxPolicy: 'require' },
+    rtcOfferConstraints: { offerToReceiveAudio: true, offerToReceiveVideo: false }
+  };
+}
+function engancharAudio(sesion) {
+  sesion.on('peerconnection', e => {
+    e.peerconnection.addEventListener('track', ev => { $('audio-remoto').srcObject = ev.streams[0]; });
+  });
+  // No esperar a que termine toda la recolección ICE (acelera el marcado)
+  sesion.on('icecandidate', e => { if (e.candidate && e.candidate.type === 'srflx') setTimeout(e.ready, 0); });
+}
+const ahoraBogota = () => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+    .formatToParts(new Date()).map(x => [x.type, x.value]));
+  return `${p.year}${p.month}${p.day}-${p.hour}${p.minute}${p.second}`;
+};
+
+// Número colombiano a 10 dígitos (3xx celular / 60x fijo)
+function normalizarTelefono(t) {
+  let d = String(t || '').replace(/\D/g, '');
+  if (d.length === 12 && d.startsWith('57')) d = d.slice(2);
+  if (d.length === 7) d = '601' + d;            // fijo antiguo de Bogotá
+  return /^[36]\d{9}$/.test(d) ? d : null;
+}
+
+// ====================================================================
+// Caso actual
+// ====================================================================
+async function cargarInstrumento() {
+  const { data } = await sb.from('enc_instrumento').select('*').eq('activo', true).maybeSingle();
+  S.instrumento = data ? F.normalizarInstrumento({ ...data.definicion, version: data.version }) : null;
+}
+
+$('btn-siguiente').onclick = async () => {
+  const { data, error } = await sb.rpc('enc_siguiente_caso');
+  if (error) return alert(error.message);
+  if (!data || !data.id) return alert('No hay más casos disponibles por ahora.');
+  abrirCaso(data);
+};
+
+async function abrirCaso(caso, respuestasPrevias) {
+  if (S.caso && S.caso.id !== caso.id && S.llamadaAbierta) { alert('Primero cierre el intento del caso ' + S.caso.id); return; }
+  if (!S.instrumento) await cargarInstrumento();
+  S.caso = caso;
+  if (respuestasPrevias) S.resp = respuestasPrevias;
+  else {
+    const { data: r } = await sb.from('enc_respuestas').select('respuestas').eq('caso_id', caso.id).maybeSingle();
+    const borrador = JSON.parse(localStorage.getItem('borrador_' + caso.id) || 'null');
+    S.resp = (borrador && borrador.resp) || (r && r.respuestas) || {};
+  }
+  $('sin-caso').hidden = true; $('con-caso').hidden = false;
+  $('caso-id').textContent = caso.id;
+  $('caso-nombre').textContent = caso.nombre || '';
+  const datos = Object.entries(caso.datos || {}).filter(([, v]) => v !== '' && v != null);
+  $('caso-datos').innerHTML = datos.map(([k, v]) => `<div><b>${esc(k)}:</b> ${esc(v)}</div>`).join('');
+  const tels = [caso.telefono, caso.telefono2].filter(Boolean);
+  $('caso-telefono').innerHTML = tels.map(t => `<option value="${esc(t)}">${esc(t)}${normalizarTelefono(t) ? '' : ' (formato inválido)'}</option>`).join('');
+  $('btn-llamar').disabled = false;
+  $('llamada-estado').textContent = `Intentos previos: ${caso.intentos}`;
+  $('panel-cierre').hidden = !S.llamadaAbierta;
+  dibujarFormulario();
+  cargarHistorial();
+  guardarBorrador();
+  document.querySelector('#pestanas [data-vista="llamar"]').click();
+}
+
+async function cargarHistorial() {
+  const { data } = await sb.from('enc_llamadas').select('inicio,resultado,duracion_seg,notas').eq('caso_id', S.caso.id).order('inicio');
+  $('caso-historial').innerHTML = (data || []).map(l =>
+    `<li>${fmtFecha(l.inicio)} — ${esc(ETQ[l.resultado] || l.resultado || 'sin cerrar')} ${l.duracion_seg ? '(' + fmtDur(l.duracion_seg) + ')' : ''} ${l.notas ? '· ' + esc(l.notas) : ''}</li>`).join('') || '<li>Ninguno</li>';
+}
+
+function dibujarFormulario() {
+  const cont = $('formulario');
+  if (!S.instrumento) { cont.innerHTML = '<p class="error">No hay un instrumento activo. El supervisor debe cargarlo en la pestaña Instrumento.</p>'; return; }
+  $('form-titulo').textContent = S.instrumento.titulo || 'Formulario';
+  F.dibujar(cont, S.instrumento, S.resp, (resp, id) => {
+    guardarBorrador(); progresoFormulario();
+    if (id === 'consentimiento' && resp.consentimiento === 'no' && !$('cierre-resultado').value) $('cierre-resultado').value = 'rechazo';
+  });
+  progresoFormulario();
+}
+function progresoFormulario() {
+  if (!S.instrumento) return;
+  const vis = F.visibles(S.instrumento, S.resp).filter(p => !['nota', 'seccion'].includes(p.tipo));
+  const faltan = F.validar(S.instrumento, S.resp);
+  const completa = S.resp.consentimiento === 'si' && faltan.length === 0;
+  $('form-progreso').textContent = S.resp.consentimiento === 'si'
+    ? `${vis.length - faltan.length}/${vis.length} respondidas${completa ? ' ✔' : ''}` : '';
+}
+
+// Borrador local: si se recarga la página no se pierde nada
+function guardarBorrador() {
+  if (!S.caso) return;
+  localStorage.setItem('borrador_' + S.caso.id, JSON.stringify({ resp: S.resp, llamada: S.llamada, abierta: S.llamadaAbierta, caso: S.caso }));
+  localStorage.setItem('caso_actual', S.caso.id);
+}
+function restaurarBorrador() {
+  const id = localStorage.getItem('caso_actual'); if (!id) return;
+  const b = JSON.parse(localStorage.getItem('borrador_' + id) || 'null'); if (!b || !b.caso) return;
+  S.llamada = b.llamada; S.llamadaAbierta = !!b.abierta;
+  abrirCaso(b.caso, b.resp || {});
+}
+function borrarBorrador() {
+  if (S.caso) localStorage.removeItem('borrador_' + S.caso.id);
+  localStorage.removeItem('caso_actual');
+}
+
+// ====================================================================
+// Llamar / colgar
+// ====================================================================
+$('btn-llamar').onclick = async () => {
+  if (!S.caso) return;
+  if (!S.ua || !S.ua.isRegistered()) return alert('El teléfono no está conectado (indicador arriba a la derecha).');
+  if (S.llamadaAbierta) return alert('Cierre primero el intento anterior (panel “Cerrar intento”).');
+  const numero = normalizarTelefono($('caso-telefono').value);
+  if (!numero) return alert('El teléfono no tiene un formato válido (10 dígitos, celular 3xx o fijo 60x).');
+  const id = crypto.randomUUID();
+  const base = `${S.caso.id.replace(/[^A-Za-z0-9-]/g, '')}_${ahoraBogota()}_${id.slice(0, 8)}`;
+  const { error } = await sb.rpc('enc_abrir_llamada', { p_id: id, p_caso: S.caso.id, p_telefono: numero, p_archivo: base + '.mp3' });
+  if (error) return alert('No se pudo registrar la llamada: ' + error.message);
+  S.llamada = { id, archivo: base + '.mp3', contestada: false };
+  S.llamadaAbierta = true; guardarBorrador();
+  $('panel-cierre').hidden = false; $('cierre-resultado').value = ''; $('cierre-notas').value = ''; $('cierre-error').textContent = '';
+  setBotones(true);
+  $('llamada-estado').textContent = 'Marcando ' + numero + '…';
+  const s = S.ua.call(`sip:${numero}@${C.SIP_DOMINIO}`, opcionesLlamada(
+    [`X-Caso: ${S.caso.id}`, `X-Archivo: ${base}`],
+    {
+      progress: () => { $('llamada-estado').textContent = 'Timbrando…'; },
+      confirmed: () => {
+        S.llamada.contestada = true; guardarBorrador();
+        $('llamada-estado').textContent = 'En llamada (grabando)'; $('llamada-estado').classList.add('en-llamada');
+        iniciarCronometro();
+        sb.rpc('enc_evento_llamada', { p_id: id, p_evento: 'contestada' });
+      },
+      ended: e => finLlamada(id, e.cause),
+      failed: e => finLlamada(id, e.cause)
+    }));
+  engancharAudio(s);
+  S.sesion = s;
+};
+$('btn-colgar').onclick = () => { try { S.sesion && S.sesion.terminate(); } catch { } };
+$('btn-silencio').onclick = () => {
+  if (!S.sesion) return;
+  if (S.sesion.isMuted().audio) { S.sesion.unmute({ audio: true }); $('btn-silencio').textContent = 'Silenciar'; }
+  else { S.sesion.mute({ audio: true }); $('btn-silencio').textContent = 'Activar micrófono'; }
+};
+function setBotones(enLlamada) {
+  $('btn-llamar').disabled = enLlamada; $('btn-colgar').disabled = !enLlamada; $('btn-silencio').disabled = !enLlamada;
+  $('btn-siguiente').disabled = enLlamada; $('btn-silencio').textContent = 'Silenciar';
+}
+function finLlamada(id, causa) {
+  S.sesion = null; setBotones(false); pararCronometro();
+  $('llamada-estado').classList.remove('en-llamada');
+  const sugerido = { Busy: 'ocupado', 'No Answer': 'no_contesta', Unavailable: 'buzon', 'Not Found': 'numero_errado', Rejected: 'no_contesta', 'Address Incomplete': 'numero_errado' }[causa];
+  $('llamada-estado').textContent = 'Llamada terminada' + (causa && causa !== 'Terminated' && causa !== 'Canceled' ? ` (${causa})` : '') + '. Cierre el intento.';
+  if (!$('cierre-resultado').value && sugerido && !S.llamada?.contestada) $('cierre-resultado').value = sugerido;
+  $('cierre-resultado').dispatchEvent(new Event('change'));
+  sb.rpc('enc_evento_llamada', { p_id: id, p_evento: 'fin', p_causa: causa || null });
+}
+function iniciarCronometro() {
+  const t0 = Date.now();
+  S.cronometro = setInterval(() => { $('llamada-tiempo').textContent = fmtDur(Math.floor((Date.now() - t0) / 1000)).padStart(5, '0'); }, 1000);
+}
+function pararCronometro() { clearInterval(S.cronometro); }
+
+// ====================================================================
+// Cierre del intento
+// ====================================================================
+$('cierre-resultado').onchange = () => {
+  const r = $('cierre-resultado').value;
+  const muestra = ['rellamar', 'no_contesta', 'ocupado', 'buzon'].includes(r);
+  $('cierre-rellamar-l').hidden = !muestra;
+  if (muestra && !$('cierre-rellamar').value) {
+    const d = new Date(Date.now() + (r === 'rellamar' ? 24 : 2) * 3600e3 - new Date().getTimezoneOffset() * 60e3);
+    $('cierre-rellamar').value = d.toISOString().slice(0, 16);
+  }
+};
+$('btn-cerrar').onclick = async () => {
+  if (S.sesion) return alert('Primero cuelgue la llamada.');
+  if (!S.llamada) return;
+  const resultado = $('cierre-resultado').value;
+  $('cierre-error').textContent = '';
+  if (!resultado) { $('cierre-error').textContent = 'Elija el resultado.'; return; }
+  const faltan = S.instrumento ? F.validar(S.instrumento, S.resp) : [];
+  const completa = S.resp.consentimiento === 'si' && faltan.length === 0;
+  if (resultado === 'efectiva' && !completa) {
+    F.marcarFaltantes($('formulario'), faltan);
+    $('cierre-error').textContent = S.resp.consentimiento !== 'si' ? 'Sin consentimiento no puede ser efectiva.' : `Faltan ${faltan.length} preguntas por responder.`;
+    return;
+  }
+  if (completa && resultado !== 'efectiva' && !confirm('El formulario está completo pero el resultado no es “Efectiva”. ¿Continuar?')) return;
+  const rell = $('cierre-rellamar').value;
+  const resp = S.instrumento ? F.limpiar(S.instrumento, S.resp) : S.resp;
+  const { error } = await sb.rpc('enc_cerrar_llamada', {
+    p_id: S.llamada.id, p_resultado: resultado, p_notas: $('cierre-notas').value || null,
+    p_rellamar_en: !$('cierre-rellamar-l').hidden && rell ? new Date(rell).toISOString() : null,
+    p_respuestas: Object.keys(resp).length ? resp : null, p_completada: completa,
+    p_consentimiento: S.resp.consentimiento ? S.resp.consentimiento === 'si' : null,
+    p_version: S.instrumento ? S.instrumento.version : null
+  });
+  if (error) { $('cierre-error').textContent = error.message; return; }
+  S.llamadaAbierta = false; S.llamada = null;
+  // Si el caso puede volver a llamarse, se conservan las respuestas parciales en el servidor
+  borrarBorrador();
+  S.caso = null; S.resp = {};
+  $('panel-cierre').hidden = true; $('cierre-rellamar').value = ''; $('cierre-rellamar-l').hidden = true;
+  $('con-caso').hidden = true; $('sin-caso').hidden = false; $('llamada-tiempo').textContent = '00:00';
+  $('formulario').innerHTML = '<p class="vacio">Caso cerrado. Tome el siguiente.</p>'; $('form-progreso').textContent = '';
+};
+
+// ====================================================================
+// Pruebas de audio (extensiones 600 eco y 601 eco grabado)
+// ====================================================================
+function prueba(ext) {
+  if (!S.ua || !S.ua.isRegistered()) return alert('El teléfono no está conectado.');
+  if (S.sesion || S.sesionPrueba) return;
+  const base = `PRUEBA-${S.perfil.sip_usuario}_${ahoraBogota()}`;
+  $('prueba-estado').textContent = 'Conectando…';
+  const s = S.ua.call(`sip:${ext}@${C.SIP_DOMINIO}`, opcionesLlamada([`X-Archivo: ${base}`], {
+    confirmed: () => { $('prueba-estado').textContent = ext === '601' ? `Hable: se está grabando como ${base}.mp3` : 'Hable: debe oír su voz.'; },
+    ended: () => { S.sesionPrueba = null; $('prueba-estado').textContent = 'Prueba terminada.'; },
+    failed: e => { S.sesionPrueba = null; $('prueba-estado').textContent = 'Falló: ' + e.cause; }
+  }));
+  engancharAudio(s); S.sesionPrueba = s;
+}
+$('btn-prueba-eco').onclick = () => prueba('600');
+$('btn-prueba-grab').onclick = () => prueba('601');
+$('btn-prueba-colgar').onclick = () => { try { S.sesionPrueba && S.sesionPrueba.terminate(); } catch { } };
+
+// ====================================================================
+// Mis casos
+// ====================================================================
+async function cargarMisCasos() {
+  let q = sb.from('enc_casos').select('*').eq('asignado_a', S.perfil.id).order('id').limit(1000);
+  const f = $('mis-filtro').value;
+  if (f === 'activos') q = q.in('estado', ['pendiente', 'en_curso', 'no_contesta', 'ocupado', 'buzon', 'rellamar']);
+  if (f === 'efectiva') q = q.eq('estado', 'efectiva');
+  if (f === 'cerrados') q = q.in('estado', ['rechazo', 'incompleta', 'numero_errado', 'fuera_de_muestra']);
+  const { data, error } = await q;
+  if (error) return alert(error.message);
+  $('tabla-mis-casos').innerHTML = '<tr><th>ID</th><th>Nombre</th><th>Teléfono</th><th>Estado</th><th>Intentos</th><th>Rellamar</th><th></th></tr>' +
+    data.map(c => `<tr><td>${esc(c.id)}</td><td>${esc(c.nombre)}</td><td>${esc(c.telefono)}</td><td><span class="estado e-${c.estado}">${ETQ[c.estado] || c.estado}</span></td>
+      <td>${c.intentos}</td><td>${fmtFecha(c.rellamar_en)}</td><td>${c.estado !== 'efectiva' ? `<button data-abrir="${esc(c.id)}">Abrir</button>` : ''}</td></tr>`).join('');
+  $('tabla-mis-casos').onclick = ev => {
+    const id = ev.target.dataset.abrir; if (!id) return;
+    abrirCaso(data.find(c => c.id === id));
+  };
+}
+$('mis-filtro').onchange = cargarMisCasos;
+$('mis-recargar').onclick = cargarMisCasos;
+
+// ====================================================================
+// Utilidad: traer todas las filas (Supabase devuelve máx. 1000 por consulta)
+// ====================================================================
+async function todo(tabla, columnas = '*', orden = 'id') {
+  const out = [];
+  for (let i = 0; ; i += 1000) {
+    const { data, error } = await sb.from(tabla).select(columnas).order(orden).range(i, i + 999);
+    if (error) throw error;
+    out.push(...data); if (data.length < 1000) break;
+  }
+  return out;
+}
+
+// ====================================================================
+// Avance (supervisor)
+// ====================================================================
+async function cargarAvance() {
+  const [{ data: av }, casos, ll] = await Promise.all([
+    sb.from('enc_avance').select('*'),
+    todo('enc_casos', 'estado'),
+    todo('enc_llamadas', 'duracion_seg,contestada')
+  ]);
+  const meta = C.META_EFECTIVAS || 800;
+  const cuenta = {}; casos.forEach(c => cuenta[c.estado] = (cuenta[c.estado] || 0) + 1);
+  const efectivas = cuenta.efectiva || 0;
+  const minutos = ll.reduce((a, l) => a + Math.ceil((l.duracion_seg || 0) / 60), 0);
+  const contestadas = ll.filter(l => l.contestada).length;
+  const kpi = (t, v, s = '') => `<div class="kpi"><div class="v">${v}</div><div class="t">${t}</div><div class="s">${s}</div></div>`;
+  $('kpis').innerHTML =
+    kpi('Efectivas', `${efectivas} / ${meta}`, `${(efectivas / meta * 100).toFixed(1)} %`) +
+    kpi('Llamadas', ll.length, `${contestadas} contestadas (${ll.length ? Math.round(contestadas / ll.length * 100) : 0} %)`) +
+    kpi('Intentos por efectiva', efectivas ? (ll.length / efectivas).toFixed(1) : '—') +
+    kpi('Minutos hablados', minutos.toLocaleString('es-CO'), `≈ $${(minutos * 35).toLocaleString('es-CO')} a $35/min`) +
+    kpi('Casos en base', casos.length, `${(cuenta.pendiente || 0)} sin llamar`);
+  $('barra-meta').style.width = Math.min(100, efectivas / meta * 100) + '%';
+  $('tabla-avance').innerHTML = '<tr><th>Encuestador</th><th>Llamadas hoy</th><th>Efectivas hoy</th><th>Llamadas total</th><th>Contestadas</th><th>Efectivas total</th><th>Min. hablados</th></tr>' +
+    (av || []).map(a => `<tr><td>${esc(a.nombre)}</td><td>${a.llamadas_hoy}</td><td><b>${a.efectivas_hoy}</b></td><td>${a.llamadas}</td><td>${a.contestadas}</td><td><b>${a.efectivas}</b></td><td>${Math.round(a.segundos_hablados / 60)}</td></tr>`).join('');
+  $('tabla-estados').innerHTML = '<tr><th>Estado</th><th>Casos</th></tr>' +
+    Object.entries(cuenta).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td><span class="estado e-${k}">${ETQ[k] || k}</span></td><td>${v}</td></tr>`).join('');
+}
+$('avance-recargar').onclick = cargarAvance;
+
+// ====================================================================
+// Llamadas y grabaciones (supervisor)
+// ====================================================================
+let PERFILES = [];
+async function cargarPerfiles() { const { data } = await sb.from('enc_perfiles').select('*').order('correo'); PERFILES = data || []; return PERFILES; }
+const nombrePerfil = id => { const p = PERFILES.find(x => x.id === id); return p ? (p.nombre || p.correo) : ''; };
+
+async function cargarLlamadas() {
+  if (!PERFILES.length) await cargarPerfiles();
+  const sel = $('ll-encuestador');
+  if (sel.options.length === 1) sel.innerHTML += PERFILES.map(p => `<option value="${p.id}">${esc(p.nombre || p.correo)}</option>`).join('');
+  let q = sb.from('enc_llamadas').select('*').order('inicio', { ascending: false }).limit(300);
+  if ($('ll-caso').value.trim()) q = q.ilike('caso_id', '%' + $('ll-caso').value.trim() + '%');
+  if (sel.value) q = q.eq('encuestador', sel.value);
+  if ($('ll-resultado').value) q = q.eq('resultado', $('ll-resultado').value);
+  if ($('ll-fecha').value) {
+    const d = $('ll-fecha').value;
+    q = q.gte('inicio', d + 'T00:00:00-05:00').lt('inicio', d + 'T23:59:59.999-05:00');
+  }
+  const { data, error } = await q;
+  if (error) return alert(error.message);
+  $('tabla-llamadas').innerHTML = '<tr><th>Inicio</th><th>Caso</th><th>Encuestador</th><th>Teléfono</th><th>Duración</th><th>Resultado</th><th>Notas</th><th>Grabación</th></tr>' +
+    data.map(l => `<tr><td>${fmtFecha(l.inicio)}</td><td>${esc(l.caso_id)}</td><td>${esc(nombrePerfil(l.encuestador))}</td><td>${esc(l.telefono)}</td>
+      <td>${fmtDur(l.duracion_seg)}</td><td>${l.resultado ? `<span class="estado e-${l.resultado}">${ETQ[l.resultado] || l.resultado}</span>` : '<em>abierta</em>'}</td>
+      <td>${esc(l.notas)}</td><td>${l.contestada && l.archivo ? `<button data-archivo="${esc(l.archivo)}">▶ Escuchar</button>` : ''}</td></tr>`).join('');
+}
+$('ll-buscar').onclick = cargarLlamadas;
+$('tabla-llamadas').onclick = async ev => {
+  const archivo = ev.target.dataset.archivo; if (!archivo) return;
+  const { data, error } = await sb.rpc('enc_url_grabacion', { p_archivo: archivo });
+  if (error) return alert(error.message);
+  const a = $('reproductor'); a.hidden = false; a.src = data; a.play();
+  $('reproductor-titulo').innerHTML = `${esc(archivo)} · <a href="${esc(data)}" download="${esc(archivo)}">descargar</a>`;
+  a.onerror = () => { $('reproductor-titulo').textContent = archivo + ' — no se encontró la grabación (¿la llamada no se contestó o aún se está convirtiendo?)'; };
+};
+
+// ====================================================================
+// Casos: carga, reparto y exportación (supervisor)
+// ====================================================================
+let FILAS_CASOS = null;
+$('casos-archivo').onchange = async ev => {
+  const f = ev.target.files[0]; if (!f) return;
+  const libro = XLSX.read(await f.arrayBuffer(), { type: 'array', raw: false });
+  const filas = XLSX.utils.sheet_to_json(libro.Sheets[libro.SheetNames[0]], { defval: '', raw: false });
+  const norm = k => String(k).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '_');
+  FILAS_CASOS = filas.map(fila => {
+    const o = { datos: {} };
+    for (const [k, v] of Object.entries(fila)) {
+      const n = norm(k);
+      if (['id', 'telefono', 'telefono2', 'nombre', 'asignado'].includes(n)) o[n] = String(v).trim();
+      else o.datos[String(k).trim()] = v;
+    }
+    return o;
+  });
+  const sinId = FILAS_CASOS.filter(x => !x.id || !x.telefono).length;
+  const malos = FILAS_CASOS.filter(x => x.telefono && !normalizarTelefono(x.telefono)).length;
+  $('casos-msg').textContent = `${FILAS_CASOS.length} filas leídas. ${sinId ? sinId + ' sin id o teléfono (se omiten). ' : ''}${malos ? malos + ' con teléfono en formato dudoso.' : ''}`;
+  $('casos-subir').disabled = false;
+};
+$('casos-subir').onclick = async () => {
+  if (!FILAS_CASOS) return;
+  $('casos-subir').disabled = true; let total = 0;
+  for (let i = 0; i < FILAS_CASOS.length; i += 500) {
+    const { data, error } = await sb.rpc('enc_cargar_casos', { p_casos: FILAS_CASOS.slice(i, i + 500) });
+    if (error) { $('casos-msg').textContent = 'Error: ' + error.message; return; }
+    total += data; $('casos-msg').textContent = `Cargando… ${total}`;
+  }
+  $('casos-msg').textContent = `Listo: ${total} casos cargados o actualizados.`;
+};
+$('casos-repartir').onclick = async () => {
+  const perf = (await cargarPerfiles()).filter(p => p.activo && p.rol === 'encuestador');
+  if (!perf.length) return alert('No hay encuestadores activos.');
+  const { data, error } = await sb.from('enc_casos').select('id').is('asignado_a', null).eq('estado', 'pendiente').order('id').limit(5000);
+  if (error) return alert(error.message);
+  if (!data.length) return alert('No hay casos sin asignar.');
+  if (!confirm(`Repartir ${data.length} casos entre ${perf.length} encuestadores?`)) return;
+  for (let k = 0; k < perf.length; k++) {
+    const ids = data.filter((_, i) => i % perf.length === k).map(c => c.id);
+    for (let i = 0; i < ids.length; i += 200) {
+      const { error: e } = await sb.from('enc_casos').update({ asignado_a: perf[k].id }).in('id', ids.slice(i, i + 200));
+      if (e) return alert(e.message);
+    }
+  }
+  $('casos-msg2').textContent = `Repartidos ${data.length} casos.`;
+};
+$('casos-exportar').onclick = async () => {
+  $('casos-msg2').textContent = 'Preparando Excel…';
+  try {
+    await cargarPerfiles(); await cargarInstrumento();
+    const [casos, resp, llam] = await Promise.all([todo('enc_casos'), todo('enc_respuestas', '*', 'caso_id'), todo('enc_llamadas', '*', 'inicio')]);
+    const preg = S.instrumento ? S.instrumento.preguntas.filter(p => !['nota', 'seccion'].includes(p.tipo)) : [];
+    const R = Object.fromEntries(resp.map(r => [r.caso_id, r]));
+    const ultima = {}; llam.forEach(l => { if (l.resultado === 'efectiva' || !ultima[l.caso_id]) ultima[l.caso_id] = l; });
+    const hojaCasos = casos.map(c => {
+      const r = R[c.id] || {}; const rr = r.respuestas || {};
+      const fila = {
+        id: c.id, telefono: c.telefono, nombre: c.nombre, estado: c.estado, intentos: c.intentos,
+        encuestador: nombrePerfil(c.asignado_a), ultima_llamada: fmtFecha(c.ultima_llamada),
+        grabacion: ultima[c.id] && ultima[c.id].contestada ? ultima[c.id].archivo : '',
+        version_instrumento: r.instrumento_version || '', completada: r.completada ? 'sí' : ''
+      };
+      for (const [k, v] of Object.entries(c.datos || {})) fila['base_' + k] = v;
+      for (const p of preg) { const v = rr[p.id]; fila[p.id] = Array.isArray(v) ? v.join(';') : (v ?? ''); }
+      return fila;
+    });
+    const hojaLlam = llam.map(l => ({
+      llamada_id: l.id, caso: l.caso_id, encuestador: nombrePerfil(l.encuestador), telefono: l.telefono,
+      inicio: fmtFecha(l.inicio), contestada: fmtFecha(l.contestada), fin: fmtFecha(l.fin), duracion_seg: l.duracion_seg,
+      resultado: l.resultado, causa: l.causa, notas: l.notas, grabacion: l.contestada ? l.archivo : ''
+    }));
+    const dic = [];
+    for (const p of preg) {
+      if (p.opciones) p.opciones.forEach(o => dic.push({ pregunta: p.id, texto: p.texto, valor: o.valor, etiqueta: o.etiqueta }));
+      else dic.push({ pregunta: p.id, texto: p.texto, valor: '', etiqueta: p.tipo });
+    }
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hojaCasos), 'Casos y respuestas');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hojaLlam), 'Llamadas');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dic), 'Diccionario');
+    XLSX.writeFile(wb, `encuestas_${ahoraBogota()}.xlsx`);
+    $('casos-msg2').textContent = `Exportados ${casos.length} casos y ${llam.length} llamadas.`;
+  } catch (e) { $('casos-msg2').textContent = 'Error: ' + e.message; }
+};
+
+// ====================================================================
+// Equipo (supervisor)
+// ====================================================================
+async function cargarEquipo() {
+  await cargarPerfiles();
+  $('tabla-equipo').innerHTML = '<tr><th>Correo</th><th>Nombre</th><th>Rol</th><th>Cuenta SIP</th><th>Clave SIP</th><th>Activo</th><th></th></tr>' +
+    PERFILES.map(p => `<tr data-id="${p.id}"><td>${esc(p.correo)}</td><td><input name="nombre" value="${esc(p.nombre)}"></td>
+      <td><select name="rol"><option ${p.rol === 'encuestador' ? 'selected' : ''}>encuestador</option><option ${p.rol === 'supervisor' ? 'selected' : ''}>supervisor</option></select></td>
+      <td><input name="sip_usuario" value="${esc(p.sip_usuario)}" placeholder="enc1" size="6"></td>
+      <td><input name="sip_clave" value="${esc(p.sip_clave)}" type="password" size="14"></td>
+      <td><input name="activo" type="checkbox" ${p.activo ? 'checked' : ''}></td><td><button data-guardar>Guardar</button></td></tr>`).join('');
+}
+$('tabla-equipo').onclick = async ev => {
+  if (!('guardar' in ev.target.dataset)) return;
+  const tr = ev.target.closest('tr'); const v = n => tr.querySelector(`[name="${n}"]`);
+  const { error } = await sb.from('enc_perfiles').update({
+    nombre: v('nombre').value || null, rol: v('rol').value, sip_usuario: v('sip_usuario').value.trim() || null,
+    sip_clave: v('sip_clave').value || null, activo: v('activo').checked
+  }).eq('id', tr.dataset.id);
+  ev.target.textContent = error ? 'Error' : 'Guardado ✔';
+  if (error) alert(error.message);
+};
+
+// ====================================================================
+// Instrumento (supervisor)
+// ====================================================================
+let INSTR_NUEVO = null;
+async function mostrarInstrumento() {
+  const { data } = await sb.from('enc_instrumento').select('version,creado,activo').order('creado', { ascending: false });
+  const act = (data || []).find(x => x.activo);
+  $('instr-actual').innerHTML = act ? `Activo: <b>${esc(act.version)}</b> (cargado ${fmtFecha(act.creado)}). Versiones: ${data.length}.` : '<b>No hay instrumento activo.</b>';
+  if (S.instrumento && !INSTR_NUEVO) F.dibujar($('instr-preview'), S.instrumento, { consentimiento: 'si' });
+}
+$('instr-archivo').onchange = async ev => {
+  const f = ev.target.files[0]; if (!f) return;
+  $('instr-msg').textContent = ''; INSTR_NUEVO = null; $('instr-activar').disabled = true;
+  try {
+    let def;
+    if (f.name.toLowerCase().endsWith('.json')) def = JSON.parse(await f.text());
+    else def = F.desdeXLSForm(XLSX, XLSX.read(await f.arrayBuffer(), { type: 'array' }));
+    const norm = F.normalizarInstrumento(def);
+    INSTR_NUEVO = def;
+    F.dibujar($('instr-preview'), norm, {});
+    $('instr-msg').textContent = '';
+    $('instr-activar').disabled = false;
+    $('instr-actual').innerHTML += `<br>Nuevo: <b>${esc(def.version)}</b>, ${norm.preguntas.length} preguntas (incluye consentimiento). Revise la vista previa.`;
+  } catch (e) { $('instr-msg').textContent = 'Error en el archivo: ' + e.message; }
+};
+$('instr-activar').onclick = async () => {
+  if (!INSTR_NUEVO) return;
+  let version = String(INSTR_NUEVO.version || 'v' + Date.now());
+  const { data: ya } = await sb.from('enc_instrumento').select('version').eq('version', version).maybeSingle();
+  if (ya) version = version + '-' + ahoraBogota();
+  let { error } = await sb.from('enc_instrumento').update({ activo: false }).eq('activo', true);
+  if (!error) ({ error } = await sb.from('enc_instrumento').insert({ version, definicion: { ...INSTR_NUEVO, version }, activo: true }));
+  if (error) { $('instr-msg').textContent = error.message; return; }
+  INSTR_NUEVO = null; $('instr-activar').disabled = true;
+  await cargarInstrumento(); mostrarInstrumento();
+  $('instr-msg').textContent = 'Instrumento ' + version + ' activado. Los encuestadores deben recargar la página.';
+};
+
+iniciar();

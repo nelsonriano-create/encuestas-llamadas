@@ -1,0 +1,28 @@
+{
+  "version": "ejemplo-v1",
+  "titulo": "Encuesta de satisfacción (EJEMPLO — reemplazar por el cuestionario real)",
+  "consentimiento": {
+    "texto": "Buenos días/tardes, mi nombre es ___ y le llamo de parte de ___ para conocer su opinión sobre la atención que recibió en ___. La encuesta dura unos 8 minutos. Le informo que esta llamada está siendo grabada con fines de control de calidad y verificación. Sus datos serán tratados de forma confidencial y solo con fines estadísticos, conforme a la Ley 1581 de 2012 y la política de tratamiento de datos de ___. Puede conocer, actualizar, rectificar o suprimir sus datos. Su participación es voluntaria. ¿Acepta que la llamada sea grabada y participar?"
+  },
+  "preguntas": [
+    { "id": "sec_id", "tipo": "seccion", "texto": "A. Identificación" },
+    { "id": "a1", "tipo": "unica", "texto": "¿Habla con el usuario que recibió la atención?",
+      "opciones": [{"valor":"1","etiqueta":"Sí, el usuario"},{"valor":"2","etiqueta":"Familiar o acompañante que estuvo presente"},{"valor":"3","etiqueta":"Otra persona"}] },
+    { "id": "a1_fin", "tipo": "nota", "texto": "Agradezca y cierre como «No es la persona / fuera de muestra».", "relevante": "${a1} = '3'" },
+    { "id": "a2", "tipo": "unica", "texto": "¿En qué servicio fue atendido?", "relevante": "${a1} != '3'",
+      "opciones": [{"valor":"1","etiqueta":"Consulta externa"},{"valor":"2","etiqueta":"Urgencias"},{"valor":"3","etiqueta":"Hospitalización"},{"valor":"4","etiqueta":"Laboratorio / imágenes"},{"valor":"5","etiqueta":"Otro"}] },
+    { "id": "sec_soc", "tipo": "seccion", "texto": "B. Datos sociodemográficos", "relevante": "${a1} != '3'" },
+    { "id": "b1", "tipo": "unica", "texto": "Sexo", "relevante": "${a1} != '3'", "opciones": [{"valor":"1","etiqueta":"Hombre"},{"valor":"2","etiqueta":"Mujer"},{"valor":"3","etiqueta":"Otro / prefiere no decir"}] },
+    { "id": "b2", "tipo": "numero", "texto": "¿Cuántos años cumplidos tiene?", "min": 18, "max": 110, "relevante": "${a1} != '3'" },
+    { "id": "b3", "tipo": "unica", "texto": "Último nivel educativo alcanzado", "relevante": "${a1} != '3'",
+      "opciones": [{"valor":"1","etiqueta":"Ninguno"},{"valor":"2","etiqueta":"Primaria"},{"valor":"3","etiqueta":"Secundaria"},{"valor":"4","etiqueta":"Técnico / tecnológico"},{"valor":"5","etiqueta":"Universitario o más"}] },
+    { "id": "sec_per", "tipo": "seccion", "texto": "C. Percepción del servicio", "relevante": "${a1} != '3'" },
+    { "id": "c1", "tipo": "unica", "texto": "En general, ¿qué tan satisfecho está con la atención recibida?", "relevante": "${a1} != '3'",
+      "opciones": [{"valor":"5","etiqueta":"Muy satisfecho"},{"valor":"4","etiqueta":"Satisfecho"},{"valor":"3","etiqueta":"Ni satisfecho ni insatisfecho"},{"valor":"2","etiqueta":"Insatisfecho"},{"valor":"1","etiqueta":"Muy insatisfecho"},{"valor":"99","etiqueta":"No sabe / no responde"}] },
+    { "id": "c2", "tipo": "multiple", "texto": "¿Qué aspectos le parecieron negativos? (puede marcar varios)", "relevante": "${c1} = '1' or ${c1} = '2'",
+      "opciones": [{"valor":"1","etiqueta":"Tiempo de espera"},{"valor":"2","etiqueta":"Trato del personal"},{"valor":"3","etiqueta":"Información recibida"},{"valor":"4","etiqueta":"Instalaciones"},{"valor":"5","etiqueta":"Otro"}] },
+    { "id": "c3", "tipo": "unica", "texto": "¿Recomendaría este servicio a un familiar o amigo?", "relevante": "${a1} != '3'",
+      "opciones": [{"valor":"1","etiqueta":"Definitivamente sí"},{"valor":"2","etiqueta":"Probablemente sí"},{"valor":"3","etiqueta":"Probablemente no"},{"valor":"4","etiqueta":"Definitivamente no"},{"valor":"99","etiqueta":"No sabe / no responde"}] },
+    { "id": "cierre", "tipo": "nota", "texto": "Agradezca su tiempo y despídase.", "relevante": "${a1} != '3'" }
+  ]
+}
