@@ -33,10 +33,13 @@ Supabase (gratis): usuarios, casos, respuestas, llamadas           ▼
 ## Instalación
 
 ### 1. Supabase (10 min)
-1. En el proyecto de Supabase: **SQL Editor** → pegue y ejecute `supabase/schema.sql` (se puede repetir sin daño).
+1. Ya aplicado en el proyecto contabilidad-pacifico (17-dic-2026). Si se necesitara en otro proyecto: **SQL Editor** → ejecutar `supabase/schema.sql`.
 2. **Authentication → Users → Add user** para cada encuestador y el supervisor (correo + clave, marque *Auto confirm user*).
-3. Vuelva al SQL Editor y nombre al supervisor:
-   `update enc_perfiles set rol = 'supervisor' where correo = 'supervisor@...';`
+3. Vuelva al SQL Editor y registre al primer supervisor (los demás se agregan desde la app, pestaña Equipo):
+   `insert into enc_perfiles(id, correo, nombre, rol) select id, email, 'Supervisor', 'supervisor' from auth.users where email = 'supervisor@...';`
+
+> El proyecto de Supabase es compartido con otra app: las tablas de encuestas llevan prefijo `enc_` y nadie
+> entra a la app de encuestas si el supervisor no lo agrega al equipo.
 4. Anote la **Project URL** y la clave **anon / publishable** (Project Settings → API).
 
 ### 2. Servidor (20 min)

@@ -108,7 +108,7 @@ export function dibujar(contenedor, def, resp, alCambiar) {
     const div = document.createElement('div');
     div.className = 'pregunta tipo-' + p.tipo;
     div.dataset.id = p.id;
-    const num = ['nota', 'seccion'].includes(p.tipo) ? '' : `<span class="num">${p.id === 'consentimiento' ? '★' : ++n}.</span> `;
+    const num = ['nota', 'seccion'].includes(p.tipo) ? '' : `<span class="num">${p.id === 'consentimiento' ? '★' : ++n + '.'}</span> `;
     let html = p.tipo === 'seccion' ? `<h3>${esc(p.texto)}</h3>` : `<div class="enunciado">${num}${esc(p.texto)}${p.requerida === false ? ' <em>(opcional)</em>' : ''}</div>`;
     if (p.ayuda) html += `<div class="ayuda">${esc(p.ayuda)}</div>`;
     const nombre = 'q_' + p.id;

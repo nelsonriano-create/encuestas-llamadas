@@ -94,18 +94,24 @@ language sql stable security definer set search_path = public as $$
   select exists(select 1 from enc_perfiles where id = auth.uid() and activo);
 $$;
 
--- Crea el perfil automáticamente cuando se crea un usuario en Auth
-create or replace function public.enc_nuevo_usuario() returns trigger
-language plpgsql security definer set search_path = public as $$
-begin
-  insert into enc_perfiles(id, correo, nombre)
-  values (new.id, new.email, coalesce(new.raw_user_meta_data->>'nombre', split_part(new.email,'@',1)))
-  on conflict (id) do nothing;
-  return new;
-end $$;
+-- Este proyecto de Supabase lo comparten otras apps: NO se crean perfiles
+-- automáticamente. El supervisor agrega por correo a quien ya tenga usuario en Auth.
 drop trigger if exists enc_al_crear_usuario on auth.users;
-create trigger enc_al_crear_usuario after insert on auth.users
-  for each row execute function public.enc_nuevo_usuario();
+drop function if exists public.enc_nuevo_usuario();
+
+create or replace function public.enc_agregar_miembro(p_correo text, p_rol text default 'encuestador', p_nombre text default null)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare u uuid;
+begin
+  if not enc_es_supervisor() then raise exception 'solo supervisores'; end if;
+  select id into u from auth.users where lower(email) = lower(trim(p_correo));
+  if u is null then raise exception 'No existe un usuario con ese correo. Créelo primero en Supabase > Authentication > Users.'; end if;
+  insert into enc_perfiles(id, correo, nombre, rol) values (u, lower(trim(p_correo)), coalesce(p_nombre, split_part(p_correo,'@',1)), p_rol)
+  on conflict (id) do update set activo = true, rol = excluded.rol;
+  return u;
+end $$;
+revoke execute on function public.enc_agregar_miembro(text,text,text) from anon, public;
+grant execute on function public.enc_agregar_miembro(text,text,text) to authenticated;
 
 -- Toma el siguiente caso: primero rellamadas vencidas propias, luego
 -- pendientes propios, luego pendientes sin asignar (se asigna al que lo toma).
@@ -289,3 +295,22 @@ select p.id as encuestador, coalesce(p.nombre, p.correo) as nombre,
        coalesce(sum(l.duracion_seg),0) as segundos_hablados
   from public.enc_perfiles p left join public.enc_llamadas l on l.encuestador = p.id
  group by p.id, p.nombre, p.correo;
+
+-- Cierre de permisos adicionales
+revoke all on public.enc_config_privada from anon, authenticated;
+revoke all on public.enc_avance from anon;
+revoke all on public.enc_perfiles, public.enc_casos, public.enc_llamadas, public.enc_respuestas, public.enc_instrumento from anon;
+create index if not exists enc_llamadas_encuestador on public.enc_llamadas(encuestador);
+create index if not exists enc_respuestas_llamada on public.enc_respuestas(llamada_id);
+create index if not exists enc_respuestas_encuestador on public.enc_respuestas(encuestador);
+
+-- Permisos de tabla (algunos proyectos no los dan por defecto al rol authenticated; RLS sigue filtrando)
+grant usage on schema public to authenticated;
+grant select, update on public.enc_perfiles to authenticated;
+grant select, insert, update on public.enc_instrumento to authenticated;
+grant select, insert, update, delete on public.enc_casos to authenticated;
+grant select on public.enc_llamadas to authenticated;
+grant select, insert, update on public.enc_respuestas to authenticated;
+grant select on public.enc_avance to authenticated;
+grant execute on function public.enc_es_supervisor() to authenticated;
+grant execute on function public.enc_es_activo() to authenticated;

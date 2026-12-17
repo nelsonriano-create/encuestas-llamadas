@@ -177,8 +177,11 @@
     <main id="vista-equipo" class="vista" hidden>
       <div class="tarjeta ancho">
         <h2>Equipo</h2>
-        <p>Para crear un usuario: en Supabase, <em>Authentication → Users → Add user</em> (marque “Auto confirm”).
-          Aparecerá aquí; asígnele rol y una cuenta SIP (enc1, enc2…) con la clave que imprimió el instalador.</p>
+        <p>1) Cree el usuario en Supabase: <em>Authentication → Users → Add user</em> (marque “Auto confirm”).
+          2) Agréguelo aquí por correo. 3) Asígnele una cuenta SIP (enc1, enc2…) con la clave que imprimió el instalador.</p>
+        <div class="filtros"><input id="eq-correo" type="email" placeholder="correo@..."><input id="eq-nombre" placeholder="Nombre">
+          <select id="eq-rol"><option>encuestador</option><option>supervisor</option></select>
+          <button id="eq-agregar" class="primario">Agregar al equipo</button></div>
         <table class="tabla" id="tabla-equipo"></table>
       </div>
     </main>

@@ -285,7 +285,7 @@ $('btn-cerrar').onclick = async () => {
   const completa = S.resp.consentimiento === 'si' && faltan.length === 0;
   if (resultado === 'efectiva' && !completa) {
     F.marcarFaltantes($('formulario'), faltan);
-    $('cierre-error').textContent = S.resp.consentimiento !== 'si' ? 'Sin consentimiento no puede ser efectiva.' : `Faltan ${faltan.length} preguntas por responder.`;
+    $('cierre-error').textContent = S.resp.consentimiento !== 'si' ? 'Sin consentimiento no puede ser efectiva.' : (faltan.length === 1 ? "Falta 1 pregunta" : `Faltan ${faltan.length} preguntas`) + " por responder.";
     return;
   }
   if (completa && resultado !== 'efectiva' && !confirm('El formulario está completo pero el resultado no es “Efectiva”. ¿Continuar?')) return;
@@ -527,6 +527,11 @@ async function cargarEquipo() {
       <td><input name="sip_clave" value="${esc(p.sip_clave)}" type="password" size="14"></td>
       <td><input name="activo" type="checkbox" ${p.activo ? 'checked' : ''}></td><td><button data-guardar>Guardar</button></td></tr>`).join('');
 }
+$('eq-agregar').onclick = async () => {
+  const { error } = await sb.rpc('enc_agregar_miembro', { p_correo: $('eq-correo').value, p_rol: $('eq-rol').value, p_nombre: $('eq-nombre').value || null });
+  if (error) return alert(error.message);
+  $('eq-correo').value = ''; $('eq-nombre').value = ''; cargarEquipo();
+};
 $('tabla-equipo').onclick = async ev => {
   if (!('guardar' in ev.target.dataset)) return;
   const tr = ev.target.closest('tr'); const v = n => tr.querySelector(`[name="${n}"]`);
