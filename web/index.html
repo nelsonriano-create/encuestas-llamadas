@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Encuestas telefónicas</title>
+  <title>Encuestas CORNARE · Pacífico Consultores</title>
   <link rel="stylesheet" href="style.css">
   <script src="config.js"></script>
   <script src="vendor/supabase.js"></script>
@@ -25,10 +25,11 @@
   <!-- ============ APP ============ -->
   <div id="app" hidden>
     <header>
-      <strong>Encuestas</strong>
+      <img src="logo-pacifico.png" alt="Pacífico Consultores" class="logo">
       <nav id="pestanas">
         <button data-vista="llamar" class="activa">Llamar</button>
         <button data-vista="mis-casos">Mis casos</button>
+        <button data-vista="asignacion" class="sup">Asignación</button>
         <button data-vista="avance" class="sup">Avance</button>
         <button data-vista="llamadas" class="sup">Llamadas</button>
         <button data-vista="casos" class="sup">Casos</button>
@@ -39,6 +40,8 @@
       <span id="usuario-nombre"></span>
       <button id="btn-salir" class="enlace">Salir</button>
     </header>
+
+    <div id="avisos-meta" class="avisos" hidden></div>
 
     <!-- Llamar -->
     <main id="vista-llamar" class="vista">
@@ -115,12 +118,37 @@
     <main id="vista-mis-casos" class="vista" hidden>
       <div class="tarjeta ancho">
         <h2>Mis casos</h2>
+        <div id="mis-municipios" class="mis-municipios"></div>
         <div class="filtros">
+          <select id="mis-municipio"><option value="">Todos mis municipios</option></select>
           <select id="mis-filtro"><option value="">Todos</option><option value="activos" selected>Por llamar</option>
             <option value="efectiva">Efectivas</option><option value="cerrados">Cerrados no efectivos</option></select>
           <button id="mis-recargar">Recargar</button>
         </div>
         <table class="tabla" id="tabla-mis-casos"></table>
+      </div>
+    </main>
+
+    <!-- Asignación (mando de control) -->
+    <main id="vista-asignacion" class="vista" hidden>
+      <div class="tarjeta ancho">
+        <div class="form-cabecera"><h2>Asignación de municipios y metas</h2><button id="asig-recargar">Actualizar</button></div>
+        <div id="asig-avisos"></div>
+        <div class="filtros asig-form">
+          <label>Encuestador<select id="asig-encuestador"></select></label>
+          <label>Municipio<select id="asig-municipio"></select></label>
+          <label>Meta (efectivas)<input id="asig-meta" type="number" min="1" style="width:7em"></label>
+          <label>Casos a entregar<input id="asig-casos" type="number" min="0" placeholder="todos los libres" style="width:10em"></label>
+          <button id="asig-asignar" class="primario">Asignar</button>
+        </div>
+        <p id="asig-msg" class="nota"></p>
+        <h3>Asignaciones activas</h3>
+        <table class="tabla" id="tabla-asig-activas"></table>
+        <h3>Municipios: cuota proporcional y avance</h3>
+        <p class="nota">Cuota = parte de las 800 encuestas según la población del municipio (DANE 2025, base Censo 2018).
+          Las encuestas de casos "Sin reporte" se cuentan en el municipio que responda la persona (P2).</p>
+        <table class="tabla" id="tabla-asig-municipios"></table>
+        <details><summary>Asignaciones cerradas</summary><table class="tabla" id="tabla-asig-cerradas"></table></details>
       </div>
     </main>
 
@@ -161,14 +189,13 @@
       <div class="tarjeta ancho">
         <h2>Base de casos</h2>
         <p>Suba un Excel o CSV con columnas <code>id</code>, <code>telefono</code> y opcionales <code>telefono2</code>,
-          <code>nombre</code>, <code>asignado</code> (correo del encuestador). Las demás columnas se guardan como datos del caso.
-          Si un ID ya existe, se actualiza.</p>
+          <code>nombre</code>, <code>municipio</code>, <code>prioridad</code>. Las demás columnas se guardan como datos del caso.
+          La base está protegida: un ID que ya existe no se modifica ni se borra. Los casos se entregan en la pestaña <b>Asignación</b>.</p>
         <input type="file" id="casos-archivo" accept=".xlsx,.xls,.csv">
         <button id="casos-subir" class="primario" disabled>Cargar casos</button>
         <p id="casos-msg"></p>
         <hr>
-        <button id="casos-repartir">Repartir casos sin asignar entre encuestadores activos</button>
-        <button id="casos-exportar" class="primario">⬇ Exportar todo a Excel</button>
+                <button id="casos-exportar" class="primario">⬇ Exportar todo a Excel</button>
         <p id="casos-msg2"></p>
       </div>
     </main>
@@ -179,7 +206,7 @@
         <h2>Equipo</h2>
         <p>1) Cree el usuario en Supabase: <em>Authentication → Users → Add user</em> (marque “Auto confirm”).
           2) Agréguelo aquí por correo. 3) Asígnele una cuenta SIP (enc1, enc2…) con la clave que imprimió el instalador.</p>
-        <div class="filtros"><input id="eq-correo" type="email" placeholder="correo@..."><input id="eq-nombre" placeholder="Nombre">
+        <div class="filtros"><input id="eq-correo" type="email" placeholder="correo@..."><input id="eq-nombre" placeholder="Nombre completo"><input id="eq-telefono" placeholder="Teléfono" size="12"><input id="eq-documento" placeholder="Documento" size="12">
           <select id="eq-rol"><option>encuestador</option><option>supervisor</option></select>
           <button id="eq-agregar" class="primario">Agregar al equipo</button></div>
         <table class="tabla" id="tabla-equipo"></table>

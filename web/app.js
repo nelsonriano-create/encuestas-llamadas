@@ -37,6 +37,7 @@ async function iniciar() {
   $('usuario-nombre').textContent = perfil.nombre || perfil.correo;
   document.querySelectorAll('.sup').forEach(b => b.hidden = perfil.rol !== 'supervisor');
   await cargarInstrumento();
+  cargarMisAsignaciones();
   conectarSIP();
   restaurarBorrador();
 }
@@ -61,7 +62,7 @@ window.addEventListener('beforeunload', e => { if (S.sesion || S.llamadaAbierta)
 document.querySelectorAll('#pestanas button').forEach(b => b.onclick = () => {
   document.querySelectorAll('#pestanas button').forEach(x => x.classList.toggle('activa', x === b));
   document.querySelectorAll('.vista').forEach(v => v.hidden = v.id !== 'vista-' + b.dataset.vista);
-  const carga = { 'mis-casos': cargarMisCasos, avance: cargarAvance, llamadas: cargarLlamadas, equipo: cargarEquipo, instrumento: mostrarInstrumento }[b.dataset.vista];
+  const carga = { 'mis-casos': cargarMisCasos, asignacion: cargarAsignacion, avance: cargarAvance, llamadas: cargarLlamadas, equipo: cargarEquipo, instrumento: mostrarInstrumento }[b.dataset.vista];
   carga && carga();
 });
 
@@ -148,7 +149,7 @@ async function abrirCaso(caso, respuestasPrevias) {
   }
   $('sin-caso').hidden = true; $('con-caso').hidden = false;
   $('caso-id').textContent = caso.id;
-  $('caso-nombre').textContent = caso.nombre || '';
+  $('caso-nombre').innerHTML = `${esc(caso.nombre || '')}<div class="caso-mun">📍 ${esc(caso.municipio || 'Sin reporte')}${caso.municipio === 'Sin reporte' ? ' · confirme el municipio con la P2' : ''}</div>`;
   const datos = Object.entries(caso.datos || {}).filter(([, v]) => v !== '' && v != null);
   $('caso-datos').innerHTML = datos.map(([k, v]) => `<div><b>${esc(k)}:</b> ${esc(v)}</div>`).join('');
   const tels = [caso.telefono, caso.telefono2].filter(Boolean);
@@ -306,6 +307,7 @@ $('btn-cerrar').onclick = async () => {
   $('panel-cierre').hidden = true; $('cierre-rellamar').value = ''; $('cierre-rellamar-l').hidden = true;
   $('con-caso').hidden = true; $('sin-caso').hidden = false; $('llamada-tiempo').textContent = '00:00';
   $('formulario').innerHTML = '<p class="vacio">Caso cerrado. Tome el siguiente.</p>'; $('form-progreso').textContent = '';
+  cargarMisAsignaciones();
 };
 
 // ====================================================================
@@ -331,23 +333,138 @@ $('btn-prueba-colgar').onclick = () => { try { S.sesionPrueba && S.sesionPrueba.
 // Mis casos
 // ====================================================================
 async function cargarMisCasos() {
-  let q = sb.from('enc_casos').select('*').eq('asignado_a', S.perfil.id).order('id').limit(1000);
+  await cargarMisAsignaciones();
+  let q = sb.from('enc_casos').select('*').eq('asignado_a', S.perfil.id).order('prioridad').order('id').limit(5000);
+  if ($('mis-municipio').value) q = q.eq('municipio', $('mis-municipio').value);
   const f = $('mis-filtro').value;
   if (f === 'activos') q = q.in('estado', ['pendiente', 'en_curso', 'no_contesta', 'ocupado', 'buzon', 'rellamar']);
   if (f === 'efectiva') q = q.eq('estado', 'efectiva');
   if (f === 'cerrados') q = q.in('estado', ['rechazo', 'incompleta', 'numero_errado', 'fuera_de_muestra']);
   const { data, error } = await q;
   if (error) return alert(error.message);
-  $('tabla-mis-casos').innerHTML = '<tr><th>ID</th><th>Nombre</th><th>Teléfono</th><th>Estado</th><th>Intentos</th><th>Rellamar</th><th></th></tr>' +
-    data.map(c => `<tr><td>${esc(c.id)}</td><td>${esc(c.nombre)}</td><td>${esc(c.telefono)}</td><td><span class="estado e-${c.estado}">${ETQ[c.estado] || c.estado}</span></td>
-      <td>${c.intentos}</td><td>${fmtFecha(c.rellamar_en)}</td><td>${c.estado !== 'efectiva' ? `<button data-abrir="${esc(c.id)}">Abrir</button>` : ''}</td></tr>`).join('');
+  const activos = new Set(S.misAsig.filter(a => a.activa).map(a => a.municipio));
+  $('tabla-mis-casos').innerHTML = '<tr><th class="num">N°</th><th>ID</th><th>Nombre</th><th>Municipio</th><th>Teléfono</th><th>Estado</th><th>Intentos</th><th>Rellamar</th><th></th></tr>' +
+    data.map((c, i) => `<tr class="fila-${grupoEstado(c.estado)}${activos.has(c.municipio) ? '' : ' fila-cerrado'}"><td class="num">${i + 1}</td><td><b>${esc(c.id)}</b></td><td>${esc(c.nombre)}</td><td>${esc(c.municipio)}</td><td>${esc(c.telefono)}</td>
+      <td><span class="estado e-${c.estado}">${ETQ[c.estado] || c.estado}</span></td>
+      <td>${c.intentos}</td><td>${fmtFecha(c.rellamar_en)}</td><td>${c.estado !== 'efectiva' && activos.has(c.municipio) ? `<button data-abrir="${esc(c.id)}">Abrir</button>` : ''}</td></tr>`).join('');
   $('tabla-mis-casos').onclick = ev => {
     const id = ev.target.dataset.abrir; if (!id) return;
     abrirCaso(data.find(c => c.id === id));
   };
 }
 $('mis-filtro').onchange = cargarMisCasos;
+$('mis-municipio').onchange = cargarMisCasos;
 $('mis-recargar').onclick = cargarMisCasos;
+
+// ====================================================================
+// Mis municipios y metas (encuestador) + avisos de meta cumplida
+// ====================================================================
+const grupoEstado = e => e === 'pendiente' ? 'pend' : e === 'efectiva' ? 'efec' : ['rechazo', 'numero_errado', 'fuera_de_muestra', 'incompleta'].includes(e) ? 'cerr' : 'gest';
+const barra = (v, m) => `<div class="mini-barra"><div style="width:${Math.min(100, m ? v / m * 100 : 0)}%"></div></div>`;
+S.misAsig = [];
+async function cargarMisAsignaciones() {
+  const { data } = await sb.from('enc_asignaciones_avance').select('*').eq('encuestador', S.perfil.id).eq('activa', true).order('municipio');
+  S.misAsig = data || [];
+  const sel = $('mis-municipio'), v = sel.value;
+  sel.innerHTML = '<option value="">Todos mis municipios</option>' + S.misAsig.map(a => `<option>${esc(a.municipio)}</option>`).join('');
+  sel.value = v;
+  $('mis-municipios').innerHTML = S.misAsig.length ? S.misAsig.map(a => `<div class="mun-tarjeta${a.efectivas >= a.meta ? ' cumplida' : ''}">
+      <b>${esc(a.municipio)}</b><span>${a.efectivas} de ${a.meta} efectivas</span>${barra(a.efectivas, a.meta)}<small>${a.sin_llamar} casos sin llamar</small></div>`).join('')
+    : '<p class="nota">Aún no tiene municipios asignados. Pida al supervisor que le asigne uno.</p>';
+  const cumplidas = S.misAsig.filter(a => a.efectivas >= a.meta);
+  const av = $('avisos-meta');
+  av.hidden = !cumplidas.length;
+  av.innerHTML = cumplidas.map(a => `<div class="aviso">✔ <b>Meta cumplida en ${esc(a.municipio)}</b>: ${a.efectivas} de ${a.meta} efectivas.
+      Puede seguir llamando o cerrar este municipio. <button data-cerrar-asig="${a.id}" data-mun="${esc(a.municipio)}">Cerrar ${esc(a.municipio)}</button></div>`).join('');
+}
+$('avisos-meta').onclick = async ev => {
+  const id = ev.target.dataset.cerrarAsig; if (!id) return;
+  if (!confirm(`¿Cerrar ${ev.target.dataset.mun}? Ya no le aparecerán casos de ese municipio.`)) return;
+  const { error } = await sb.rpc('enc_cerrar_asignacion', { p_id: Number(id) });
+  if (error) return alert(error.message);
+  cargarMisAsignaciones();
+};
+
+// ====================================================================
+// Asignación de municipios y metas (supervisor) — mando de control
+// ====================================================================
+let ASIG = { cuotas: [], resumen: [], asig: [] };
+async function cargarAsignacion() {
+  await cargarPerfiles();
+  const [c, r, a] = await Promise.all([
+    sb.from('enc_cuotas').select('*').order('poblacion', { ascending: false }),
+    sb.from('enc_municipios_resumen').select('*'),
+    sb.from('enc_asignaciones_avance').select('*').order('creada', { ascending: false })
+  ]);
+  if (c.error || r.error || a.error) return alert((c.error || r.error || a.error).message);
+  ASIG = { cuotas: c.data, resumen: r.data, asig: a.data };
+  const R = Object.fromEntries(r.data.map(x => [x.municipio, x]));
+  const activas = a.data.filter(x => x.activa);
+  const munis = [...c.data.map(x => x.municipio), ...r.data.map(x => x.municipio).filter(m => !c.data.some(x => x.municipio === m))];
+  const encs = PERFILES.filter(p => p.activo && p.rol === 'encuestador');
+  const selE = $('asig-encuestador'), vE = selE.value;
+  selE.innerHTML = '<option value="">— elija —</option>' + encs.map(p => `<option value="${p.id}">${esc(p.nombre || p.correo)}</option>`).join('');
+  selE.value = vE;
+  const selM = $('asig-municipio'), vM = selM.value;
+  selM.innerHTML = '<option value="">— elija —</option>' + munis.map(m => `<option value="${esc(m)}">${esc(m)} (${(R[m] || {}).libres || 0} libres)</option>`).join('');
+  selM.value = vM;
+  const cumplidas = activas.filter(x => x.efectivas >= x.meta);
+  $('asig-avisos').innerHTML = cumplidas.map(x => `<div class="aviso">✔ <b>${esc(x.nombre_encuestador)}</b> cumplió la meta en <b>${esc(x.municipio)}</b> (${x.efectivas} de ${x.meta}). Puede cerrarlo y asignarle otro municipio, o dejarlo seguir.</div>`).join('');
+  $('tabla-asig-activas').innerHTML = '<tr><th>Encuestador</th><th>Municipio</th><th>Meta</th><th>Efectivas</th><th>Avance</th><th>Casos</th><th>Sin llamar</th><th>Cambiar meta</th><th></th></tr>' +
+    (activas.length ? activas.map(x => `<tr class="${x.efectivas >= x.meta ? 'fila-efec' : ''}"><td>${esc(x.nombre_encuestador)}</td><td><b>${esc(x.municipio)}</b></td><td>${x.meta}</td><td><b>${x.efectivas}</b></td>
+      <td>${barra(x.efectivas, x.meta)} ${Math.round(x.efectivas / x.meta * 100)} %${x.efectivas >= x.meta ? ' ✔' : ''}</td><td>${x.casos}</td><td>${x.sin_llamar}</td>
+      <td><input type="number" min="1" value="${x.meta}" style="width:5em" data-meta="${x.id}"> <button data-guardar-meta="${x.id}">Guardar</button></td>
+      <td><button data-mas="${x.id}">+ casos</button> <button class="rojo" data-cerrar="${x.id}">Cerrar</button></td></tr>`).join('')
+      : '<tr><td colspan="9" class="vacio">No hay asignaciones activas.</td></tr>');
+  const metaAsig = {}; activas.forEach(x => metaAsig[x.municipio] = (metaAsig[x.municipio] || 0) + x.meta);
+  const quien = {}; activas.forEach(x => (quien[x.municipio] = quien[x.municipio] || []).push(x.nombre_encuestador));
+  const Q = Object.fromEntries(c.data.map(x => [x.municipio, x]));
+  let tc = 0, te = 0;
+  $('tabla-asig-municipios').innerHTML = '<tr><th>Municipio</th><th>% población</th><th>Cuota</th><th>Meta asignada</th><th>Casos en base</th><th>Libres</th><th>Llamados</th><th>Efectivas</th><th>Avance de la cuota</th><th>Encuestadores</th></tr>' +
+    munis.map(m => {
+      const q = Q[m], x = R[m] || { casos: 0, libres: 0, llamados: 0, efectivas: 0 };
+      if (q) { tc += q.cuota; te += x.efectivas; }
+      return `<tr><td><b>${esc(m)}</b></td><td>${q ? Number(q.porcentaje).toFixed(1) + ' %' : '—'}</td><td>${q ? q.cuota : '—'}</td><td>${metaAsig[m] || ''}</td>
+        <td>${x.casos}</td><td>${x.libres}</td><td>${x.llamados}</td><td><b>${x.efectivas}</b></td>
+        <td>${q ? barra(x.efectivas, q.cuota) + ' ' + Math.round(x.efectivas / q.cuota * 100) + ' %' : 'se reparte según la P2'}</td><td>${esc((quien[m] || []).join(', '))}</td></tr>`;
+    }).join('') + `<tr class="total"><td>Total</td><td>100 %</td><td>${tc}</td><td></td><td></td><td></td><td></td><td>${te}</td><td>${barra(te, tc)} ${tc ? Math.round(te / tc * 100) : 0} %</td><td></td></tr>`;
+  const cerradas = a.data.filter(x => !x.activa);
+  $('tabla-asig-cerradas').innerHTML = '<tr><th>Encuestador</th><th>Municipio</th><th>Meta</th><th>Efectivas</th><th>Cerrada</th><th>Motivo</th></tr>' +
+    cerradas.map(x => `<tr><td>${esc(x.nombre_encuestador)}</td><td>${esc(x.municipio)}</td><td>${x.meta}</td><td>${x.efectivas}</td><td>${fmtFecha(x.cerrada)}</td><td>${esc(x.motivo_cierre)}</td></tr>`).join('');
+}
+$('asig-recargar').onclick = cargarAsignacion;
+$('asig-municipio').onchange = () => {
+  const m = $('asig-municipio').value, q = ASIG.cuotas.find(x => x.municipio === m);
+  const yaAsignada = ASIG.asig.filter(x => x.activa && x.municipio === m).reduce((s, x) => s + x.meta, 0);
+  $('asig-meta').value = q ? Math.max(1, q.cuota - yaAsignada) : '';
+  $('asig-msg').textContent = q ? `Cuota de ${m}: ${q.cuota} efectivas${yaAsignada ? ` (ya asignadas ${yaAsignada})` : ''}.` : (m ? 'Este grupo no tiene cuota propia: defina la meta.' : '');
+};
+$('asig-asignar').onclick = async () => {
+  const enc = $('asig-encuestador').value, m = $('asig-municipio').value, meta = Number($('asig-meta').value), n = $('asig-casos').value;
+  if (!enc || !m || !meta) { $('asig-msg').textContent = 'Elija encuestador, municipio y meta.'; return; }
+  const { data, error } = await sb.rpc('enc_asignar_municipio', { p_encuestador: enc, p_municipio: m, p_meta: meta, p_casos: n === '' ? null : Number(n) });
+  if (error) { $('asig-msg').textContent = 'Error: ' + error.message; return; }
+  $('asig-msg').textContent = `Listo: ${m} asignado con meta ${meta}. Se le entregaron ${data} casos.`;
+  $('asig-casos').value = ''; cargarAsignacion();
+};
+$('tabla-asig-activas').onclick = async ev => {
+  const d = ev.target.dataset, x = ASIG.asig.find(a => String(a.id) === (d.guardarMeta || d.mas || d.cerrar));
+  if (!x) return;
+  let res;
+  if (d.guardarMeta) {
+    const meta = Number(document.querySelector(`[data-meta="${x.id}"]`).value);
+    res = await sb.rpc('enc_asignar_municipio', { p_encuestador: x.encuestador, p_municipio: x.municipio, p_meta: meta, p_casos: 0 });
+  } else if (d.mas) {
+    const n = prompt(`¿Cuántos casos libres más de ${x.municipio} le entrego a ${x.nombre_encuestador}? (vacío = todos los libres)`, '');
+    if (n === null) return;
+    res = await sb.rpc('enc_asignar_municipio', { p_encuestador: x.encuestador, p_municipio: x.municipio, p_meta: x.meta, p_casos: n === '' ? null : Number(n) });
+  } else {
+    if (!confirm(`¿Cerrar ${x.municipio} para ${x.nombre_encuestador}? Los casos que no ha llamado quedan libres para otro encuestador.`)) return;
+    res = await sb.rpc('enc_cerrar_asignacion', { p_id: x.id });
+  }
+  if (res.error) return alert(res.error.message);
+  cargarAsignacion();
+};
 
 // ====================================================================
 // Utilidad: traer todas las filas (Supabase devuelve máx. 1000 por consulta)
@@ -440,7 +557,7 @@ $('casos-archivo').onchange = async ev => {
     const o = { datos: {} };
     for (const [k, v] of Object.entries(fila)) {
       const n = norm(k);
-      if (['id', 'telefono', 'telefono2', 'nombre', 'asignado'].includes(n)) o[n] = String(v).trim();
+      if (['id', 'telefono', 'telefono2', 'nombre', 'asignado', 'municipio', 'prioridad'].includes(n)) o[n] = String(v).trim();
       else o.datos[String(k).trim()] = v;
     }
     return o;
@@ -460,22 +577,6 @@ $('casos-subir').onclick = async () => {
   }
   $('casos-msg').textContent = `Listo: ${total} casos cargados o actualizados.`;
 };
-$('casos-repartir').onclick = async () => {
-  const perf = (await cargarPerfiles()).filter(p => p.activo && p.rol === 'encuestador');
-  if (!perf.length) return alert('No hay encuestadores activos.');
-  const { data, error } = await sb.from('enc_casos').select('id').is('asignado_a', null).eq('estado', 'pendiente').order('id').limit(5000);
-  if (error) return alert(error.message);
-  if (!data.length) return alert('No hay casos sin asignar.');
-  if (!confirm(`Repartir ${data.length} casos entre ${perf.length} encuestadores?`)) return;
-  for (let k = 0; k < perf.length; k++) {
-    const ids = data.filter((_, i) => i % perf.length === k).map(c => c.id);
-    for (let i = 0; i < ids.length; i += 200) {
-      const { error: e } = await sb.from('enc_casos').update({ asignado_a: perf[k].id }).in('id', ids.slice(i, i + 200));
-      if (e) return alert(e.message);
-    }
-  }
-  $('casos-msg2').textContent = `Repartidos ${data.length} casos.`;
-};
 $('casos-exportar').onclick = async () => {
   $('casos-msg2').textContent = 'Preparando Excel…';
   try {
@@ -487,7 +588,7 @@ $('casos-exportar').onclick = async () => {
     const hojaCasos = casos.map(c => {
       const r = R[c.id] || {}; const rr = r.respuestas || {};
       const fila = {
-        id: c.id, telefono: c.telefono, nombre: c.nombre, estado: c.estado, intentos: c.intentos,
+        id: c.id, telefono: c.telefono, nombre: c.nombre, municipio: c.municipio, prioridad: c.prioridad, estado: c.estado, intentos: c.intentos,
         encuestador: nombrePerfil(c.asignado_a), ultima_llamada: fmtFecha(c.ultima_llamada),
         grabacion: ultima[c.id] && ultima[c.id].contestada ? ultima[c.id].archivo : '',
         version_instrumento: r.instrumento_version || '', completada: r.completada ? 'sí' : ''
@@ -520,23 +621,24 @@ $('casos-exportar').onclick = async () => {
 // ====================================================================
 async function cargarEquipo() {
   await cargarPerfiles();
-  $('tabla-equipo').innerHTML = '<tr><th>Correo</th><th>Nombre</th><th>Rol</th><th>Cuenta SIP</th><th>Clave SIP</th><th>Activo</th><th></th></tr>' +
-    PERFILES.map(p => `<tr data-id="${p.id}"><td>${esc(p.correo)}</td><td><input name="nombre" value="${esc(p.nombre)}"></td>
+  $('tabla-equipo').innerHTML = '<tr><th>Correo</th><th>Nombre</th><th>Teléfono</th><th>Documento</th><th>Rol</th><th>Cuenta SIP</th><th>Clave SIP</th><th>Activo</th><th></th></tr>' +
+    PERFILES.map(p => `<tr data-id="${p.id}"><td>${esc(p.correo)}</td><td><input name="nombre" value="${esc(p.nombre)}"></td><td><input name="telefono" value="${esc(p.telefono)}" size="11"></td><td><input name="documento" value="${esc(p.documento)}" size="11"></td>
       <td><select name="rol"><option ${p.rol === 'encuestador' ? 'selected' : ''}>encuestador</option><option ${p.rol === 'supervisor' ? 'selected' : ''}>supervisor</option></select></td>
       <td><input name="sip_usuario" value="${esc(p.sip_usuario)}" placeholder="enc1" size="6"></td>
       <td><input name="sip_clave" value="${esc(p.sip_clave)}" type="password" size="14"></td>
       <td><input name="activo" type="checkbox" ${p.activo ? 'checked' : ''}></td><td><button data-guardar>Guardar</button></td></tr>`).join('');
 }
 $('eq-agregar').onclick = async () => {
-  const { error } = await sb.rpc('enc_agregar_miembro', { p_correo: $('eq-correo').value, p_rol: $('eq-rol').value, p_nombre: $('eq-nombre').value || null });
+  const { error } = await sb.rpc('enc_agregar_miembro', { p_correo: $('eq-correo').value, p_rol: $('eq-rol').value, p_nombre: $('eq-nombre').value || null,
+    p_telefono: $('eq-telefono').value || null, p_documento: $('eq-documento').value || null });
   if (error) return alert(error.message);
-  $('eq-correo').value = ''; $('eq-nombre').value = ''; cargarEquipo();
+  $('eq-correo').value = ''; $('eq-nombre').value = ''; $('eq-telefono').value = ''; $('eq-documento').value = ''; cargarEquipo();
 };
 $('tabla-equipo').onclick = async ev => {
   if (!('guardar' in ev.target.dataset)) return;
   const tr = ev.target.closest('tr'); const v = n => tr.querySelector(`[name="${n}"]`);
   const { error } = await sb.from('enc_perfiles').update({
-    nombre: v('nombre').value || null, rol: v('rol').value, sip_usuario: v('sip_usuario').value.trim() || null,
+    nombre: v('nombre').value || null, telefono: v('telefono').value || null, documento: v('documento').value || null, rol: v('rol').value, sip_usuario: v('sip_usuario').value.trim() || null,
     sip_clave: v('sip_clave').value || null, activo: v('activo').checked
   }).eq('id', tr.dataset.id);
   ev.target.textContent = error ? 'Error' : 'Guardado ✔';
