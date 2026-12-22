@@ -50,15 +50,29 @@ async function iniciar() {
   document.querySelectorAll('.sup').forEach(b => b.hidden = perfil.rol !== 'supervisor');
   await cargarInstrumento();
   cargarMisAsignaciones();
+  cargarTablero();
   conectarSIP();
   restaurarBorrador();
 }
 function mostrarLogin() { $('app').hidden = true; $('vista-login').hidden = false; }
 
+// "Recordar usuario" guarda solo el correo en este navegador, nunca la contraseña.
+if (localStorage.getItem('usuario_recordado')) { $('login-correo').value = localStorage.getItem('usuario_recordado'); $('login-recordar').checked = true; }
+$('login-ver').onclick = () => {
+  const i = $('login-clave'), ver = i.type === 'password';
+  i.type = ver ? 'text' : 'password';
+  $('login-ver').setAttribute('aria-label', ver ? 'Ocultar contraseña' : 'Mostrar contraseña');
+};
 $('form-login').onsubmit = async ev => {
   ev.preventDefault(); $('login-error').textContent = '';
-  const { error } = await sb.auth.signInWithPassword({ email: $('login-correo').value.trim(), password: $('login-clave').value });
-  if (error) { $('login-error').textContent = 'Correo o contraseña incorrectos.'; return; }
+  const correo = $('login-correo').value.trim();
+  if (!correo || !$('login-clave').value) { $('login-error').textContent = 'Escriba su correo y su contraseña.'; return; }
+  $('form-login').querySelector('.login-boton').disabled = true;
+  const { error } = await sb.auth.signInWithPassword({ email: correo, password: $('login-clave').value });
+  $('form-login').querySelector('.login-boton').disabled = false;
+  if (error) { $('login-error').textContent = /banned/i.test(error.message) ? 'Su usuario está desactivado. Hable con el supervisor.' : 'Correo o contraseña incorrectos.'; return; }
+  if ($('login-recordar').checked) localStorage.setItem('usuario_recordado', correo); else localStorage.removeItem('usuario_recordado');
+  $('login-clave').value = ''; $('login-clave').type = 'password';
   iniciar();
 };
 // Cambiar contraseña (usuario con sesión iniciada)
@@ -105,7 +119,7 @@ window.addEventListener('beforeunload', e => { if (S.sesion || S.llamadaAbierta)
 document.querySelectorAll('#pestanas button').forEach(b => b.onclick = () => {
   document.querySelectorAll('#pestanas button').forEach(x => x.classList.toggle('activa', x === b));
   document.querySelectorAll('.vista').forEach(v => v.hidden = v.id !== 'vista-' + b.dataset.vista);
-  const carga = { 'mis-casos': cargarMisCasos, asignacion: cargarAsignacion, avance: cargarAvance, llamadas: cargarLlamadas, equipo: cargarEquipo, liquidacion: cargarLiquidacion, instrumento: mostrarInstrumento }[b.dataset.vista];
+  const carga = { tablero: cargarTablero, 'mis-casos': cargarMisCasos, asignacion: cargarAsignacion, avance: cargarAvance, llamadas: cargarLlamadas, equipo: cargarEquipo, liquidacion: cargarLiquidacion, instrumento: mostrarInstrumento }[b.dataset.vista];
   carga && carga();
 });
 
@@ -313,7 +327,7 @@ $('btn-llamar').onclick = async () => {
   if (error) return alert('No se pudo registrar la llamada: ' + error.message);
   S.llamada = { id, archivo: base + '.mp3', contestada: false };
   S.llamadaAbierta = true; guardarBorrador();
-  $('panel-cierre').hidden = false; $('cierre-resultado').value = ''; $('cierre-notas').value = ''; $('cierre-error').textContent = '';
+  $('panel-cierre').hidden = false; $('cierre-resultado').value = ''; $('cierre-notas').value = ''; $('cierre-comentario').value = ''; $('cierre-error').textContent = '';
   setBotones(true);
   $('llamada-estado').textContent = 'Marcando ' + numero + '…';
   const s = S.ua.call(`sip:${numero}@${C.SIP_DOMINIO}`, opcionesLlamada(
@@ -403,6 +417,12 @@ $('btn-cerrar').onclick = async () => {
     p_version: S.instrumento ? S.instrumento.version : null
   });
   if (error) { $('cierre-error').textContent = error.message; return; }
+  const comentario = $('cierre-comentario').value.trim();
+  if (comentario) {
+    const c = await sb.rpc('enc_guardar_comentario', { p_id: S.llamada.id, p_texto: comentario });
+    if (c.error) alert('El intento quedó cerrado, pero no se guardó el comentario: ' + c.error.message);
+  }
+  $('cierre-comentario').value = '';
   S.llamadaAbierta = false; S.llamada = null;
   // Si el caso puede volver a llamarse, se conservan las respuestas parciales en el servidor
   borrarBorrador();
@@ -448,8 +468,8 @@ async function cargarMisCasos() {
   const activos = new Set(S.misAsig.filter(a => a.activa).map(a => a.municipio));
   $('tabla-mis-casos').innerHTML = '<tr><th class="num">N°</th><th>ID</th><th>Nombre</th><th>Municipio</th><th>Teléfono</th><th>Estado</th><th>Intentos</th><th>Rellamar</th><th></th></tr>' +
     data.map((c, i) => `<tr class="fila-${grupoEstado(c.estado, c.rellamar_en)}${activos.has(c.municipio) ? '' : ' fila-cerrado'}"><td class="num">${i + 1}</td><td><b>${esc(c.id)}</b></td><td>${esc(c.nombre)}</td><td>${esc(c.municipio)}</td><td>${esc(c.telefono)}</td>
-      <td><span class="estado e-${c.estado}">${ETQ[c.estado] || c.estado}</span></td>
-      <td>${c.intentos}</td><td>${fmtFecha(c.rellamar_en)}</td><td>${c.estado !== 'efectiva' && activos.has(c.municipio) ? `<button data-abrir="${esc(c.id)}">Abrir</button>` : ''}</td></tr>`).join('');
+      <td><span class="estado e-${c.estado}">${(c.estado === 'efectiva' ? 'Completa' : ETQ[c.estado] || c.estado)}</span></td>
+      <td>${c.intentos}</td><td>${fmtFecha(c.rellamar_en)}</td><td>${c.estado === 'efectiva' ? '<span class="completa">✔ Completa</span>' : activos.has(c.municipio) ? `<button data-abrir="${esc(c.id)}">Abrir</button>` : ''}</td></tr>`).join('');
   $('tabla-mis-casos').onclick = ev => {
     const id = ev.target.dataset.abrir; if (!id) return;
     abrirCaso(data.find(c => c.id === id));
@@ -662,6 +682,7 @@ async function abrirRevision(llamadaId) {
   if (error) return alert(error.message);
   $('rev-titulo').textContent = `${l.caso_id} · ${nombrePerfil(l.encuestador)} · ${fmtFecha(l.inicio)} · ${ETQ[l.resultado] || l.resultado || 'sin cerrar'}`;
   $('rev-audio-msg').textContent = l.archivo; $('rev-msg').textContent = '';
+  $('rev-comentario').hidden = !l.comentario; $('rev-comentario').textContent = l.comentario ? 'Comentario para CORNARE: ' + l.comentario : '';
   const a = $('rev-audio'); a.removeAttribute('src');
   const url = await sb.rpc('enc_url_grabacion', { p_archivo: l.archivo });
   if (url.error) $('rev-audio-msg').textContent = 'No se pudo abrir la grabación: ' + url.error.message;
@@ -860,6 +881,9 @@ $('casos-exportar').onclick = async () => {
     if (ciL >= 0) hojaLlam.forEach((f, i) => { const ref = XLSX.utils.encode_cell({ r: i + 1, c: ciL }); if (f.enlace_drive && hL[ref]) hL[ref].l = { Target: f.enlace_drive }; });
     XLSX.utils.book_append_sheet(wb, hL, 'Llamadas');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dic), 'Diccionario');
+    const coms = llam.filter(l => l.comentario).map(l => ({ id_caso: l.caso_id, fecha: fmtFecha(l.inicio), encuestador: nombrePerfil(l.encuestador),
+      resultado: ETQ[l.resultado] || l.resultado || '', comentario: l.comentario }));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(coms.length ? coms : [{ id_caso: '', fecha: '', encuestador: '', resultado: '', comentario: 'Sin comentarios por ahora' }]), 'Comentarios para CORNARE');
     if (llamPrueba.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(llamPrueba.map(l => ({
       llamada_id: l.id, caso: l.caso_id, encuestador: nombrePerfil(l.encuestador), inicio: fmtFecha(l.inicio), duracion_seg: l.duracion_seg,
       resultado: l.resultado, grabacion: l.archivo, ...verificarGrabacion(M, l.archivo, debeTenerAudio(l), l.duracion_seg),
@@ -1040,3 +1064,162 @@ $('instr-activar').onclick = async () => {
 };
 
 iniciar();
+
+
+// ====================================================================
+// Tableros: el encuestador ve solo lo suyo; el supervisor ve el global y puede abrir a cada persona.
+// Solo desempeño de campo: nada de respuestas de la encuesta. Las cifras salen de las mismas
+// funciones de la base que Liquidación (casos ENC, sin PRUEBA).
+// ====================================================================
+const AYUDA = {
+  intentos: 'Cada vez que se marcó un número, haya contestado o no.',
+  contestadas: 'Llamadas en que alguien contestó (la grabación arranca ahí).',
+  efectivas: 'Encuestas completas, guardadas como «Efectiva».',
+  contacto: 'Tasa de contacto = contestadas ÷ intentos.',
+  efectividad: 'Tasa de efectividad = efectivas ÷ contestadas.',
+  rechazo: 'Tasa de rechazo = rechazos ÷ contestadas (contestó y no aceptó).',
+  no_contesta: 'No contesta + ocupado + buzón: se vuelven a ofrecer más tarde.',
+  fallas: 'Fuera de servicio + número errado.',
+  ritmo: 'Efectivas que faltan ÷ días de campo que quedan (sin domingos ni festivos).',
+  pagos: 'Efectivas de casos ENC por la tarifa que tenía cada persona cuando la cerró. Igual que en Liquidación.',
+  ganado: 'Sus efectivas por su tarifa. Es lo mismo que verá el supervisor en Liquidación.'
+};
+const i_ = k => `<span class="ayuda-i" title="${esc(AYUDA[k])}">?</span>`;
+const num = n => Number(n || 0).toLocaleString('es-CO');
+const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '—';
+const kpi = (et, val, sub = '', ayuda = '', cls = '') => `<div class="kpi ${cls}"><div class="et">${et} ${ayuda ? i_(ayuda) : ''}</div><div class="val">${val}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+const filaBarra = (n, v, max, txt, cls = '') => `<div class="fb"><span class="n" title="${esc(n)}">${esc(n)}</span><span class="t"><i class="${cls}" style="width:${max ? Math.min(100, v / max * 100) : 0}%"></i></span><span class="v">${txt ?? num(v)}</span></div>`;
+const filaMeta = (n, v, meta) => `<div class="fb"><span class="n" title="${esc(n)}">${esc(n)}</span><span class="t"><i class="meta" style="width:100%"></i><i class="${meta && v >= meta ? 'ok' : ''}" style="width:${meta ? Math.min(100, v / meta * 100) : 0}%"></i></span><span class="v">${num(v)} / ${num(meta)}</span></div>`;
+const COL = { intentos: '#b9d3ea', contestadas: '#4a90d0', efectivas: '#0b3a5a' };
+function graficaDias(dias, series) {
+  if (!dias.length) return '<p class="nota">Sin llamadas en el rango.</p>';
+  const W = 760, H = 230, pl = 34, pb = 24, pt = 8, bruto = Math.max(1, ...dias.map(d => Math.max(...series.map(s => d[s] || 0))));
+  const paso = Math.max(1, Math.ceil(bruto / 4)), max = paso * Math.ceil(bruto / paso);
+  const g = (W - pl) / dias.length, bw = Math.max(3, Math.min(18, (g - 6) / series.length - 2));
+  const y = v => pt + (H - pt - pb) * (1 - v / max);
+  let grid = '';
+  for (let v = 0; v <= max; v += paso) grid += `<line x1="${pl}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="#eef2f6"/><text x="${pl - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  const cada = Math.ceil(dias.length / 12);
+  const barras = dias.map((d, i) => {
+    const x0 = pl + i * g + (g - series.length * (bw + 2)) / 2, f = d.dia.slice(5).split('-').reverse().join('/');
+    return series.map((s, j) => { const v = d[s] || 0, yy = y(v), h = Math.max(0, H - pb - yy);
+      return `<rect x="${x0 + j * (bw + 2)}" y="${yy}" width="${bw}" height="${h}" rx="${Math.min(3, h / 2)}" fill="${COL[s]}"><title>${f} · ${s}: ${v}</title></rect>`; }).join('') +
+      (i % cada === 0 ? `<text x="${pl + i * g + g / 2}" y="${H - 6}" text-anchor="middle">${f}</text>` : '');
+  }).join('');
+  return `<div class="leyenda">${series.map(s => `<span style="--c:${COL[s]}">${s[0].toUpperCase() + s.slice(1)}</span>`).join('')}</div>
+    <svg class="dias" viewBox="0 0 ${W} ${H}" role="img" aria-label="Llamadas por día">${grid}${barras}</svg>`;
+}
+function rangoTablero() {
+  const hoy = hoyBogota(), r = document.querySelector('#tab-rango .activo')?.dataset.r;
+  if (!$('tab-desde').value || r) {
+    if (r === 'hoy') { $('tab-desde').value = hoy; $('tab-hasta').value = hoy; }
+    else if (r === '7') { const d = new Date(hoy + 'T12:00:00'); d.setDate(d.getDate() - 6); $('tab-desde').value = d.toISOString().slice(0, 10); $('tab-hasta').value = hoy; }
+    else { $('tab-desde').value = '2026-12-22'; $('tab-hasta').value = hoy; }
+  }
+  return { p_desde: $('tab-desde').value, p_hasta: $('tab-hasta').value };
+}
+document.querySelectorAll('#tab-rango button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#tab-rango button').forEach(x => x.classList.toggle('activo', x === b)); cargarTablero();
+});
+['tab-desde', 'tab-hasta'].forEach(id => $(id).onchange = () => { document.querySelectorAll('#tab-rango button').forEach(x => x.classList.remove('activo')); cargarTablero(); });
+$('tab-recargar').onclick = () => cargarTablero();
+const horaAct = t => 'Actualizado: ' + new Date(t).toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'medium', timeStyle: 'short' }) + ' (hora de Bogotá)';
+
+async function cargarTablero() {
+  if (!S.perfil) return;
+  const r = rangoTablero(), sup = S.perfil.rol === 'supervisor';
+  $('tab-titulo').textContent = sup ? 'Desempeño del campo' : 'Mi desempeño';
+  const { data, error } = sup ? await sb.rpc('enc_tablero_global', r) : await sb.rpc('enc_tablero_mio', r);
+  if (error) { $('tab-contenido').innerHTML = `<p class="error">${esc(error.message)}</p>`; return; }
+  $('tab-actualizado').textContent = horaAct(data.actualizado);
+  $('tab-contenido').innerHTML = (window.TABLERO_EJEMPLO ? '<div class="ejemplo-banda">DATOS DE EJEMPLO para ver el diseño. No son cifras reales.</div>' : '') +
+    (sup ? htmlGlobal(data) : htmlPersona(data, true));
+  if (sup) $('tab-contenido').querySelectorAll('[data-persona]').forEach(tr => tr.onclick = () => abrirPersona(tr.dataset.persona, tr.dataset.nombre));
+  if (sup && $('meta-guardar')) $('meta-guardar').onclick = guardarParametros;
+}
+
+function htmlPersona(d, propio) {
+  const nc = (d.no_contesta || 0) + (d.ocupado || 0) + (d.buzon || 0), c = d.casos || {};
+  const metaTot = (d.municipios || []).reduce((a, m) => a + (m.meta || 0), 0), efTot = (d.municipios || []).reduce((a, m) => a + m.efectivas, 0);
+  return `<div class="kpis">
+      ${kpi(propio ? 'Lo que lleva ganado' : 'Ganado a la fecha', '$' + num(d.ganado_total), `${num(d.efectivas_total)} efectivas × ${d.tarifa != null ? '$' + num(d.tarifa) : 'sin tarifa'}`, 'ganado', 'destacado')}
+      ${kpi('Efectivas', num(d.efectivas), 'en el rango', 'efectivas')}
+      ${kpi('Contestadas', num(d.contestadas), `de ${num(d.intentos)} intentos`, 'contestadas')}
+      ${kpi('Rechazos', num(d.rechazos), pct(d.rechazos, d.contestadas) + ' de las contestadas', 'rechazo')}
+      ${kpi('No contesta', num(nc), `buzón ${num(d.buzon)} · ocupado ${num(d.ocupado)}`, 'no_contesta')}
+      ${kpi('Fallas del número', num((d.fuera_servicio || 0) + (d.numero_errado || 0)), `fuera de servicio ${num(d.fuera_servicio)} · errado ${num(d.numero_errado)}`, 'fallas')}
+    </div>
+    <div class="paneles">
+      <div class="panel"><h3>Cumplimiento por municipio</h3><p class="nota">Efectivas frente a la meta de cada municipio asignado. ${metaTot ? `Total: ${num(efTot)} de ${num(metaTot)} (${pct(efTot, metaTot)}).` : ''}</p>
+        <div class="filas-barra">${(d.municipios || []).map(m => filaMeta(m.municipio, m.efectivas, m.meta)).join('') || '<p class="nota">Sin municipios asignados.</p>'}</div></div>
+      <div class="panel"><h3>Mis casos</h3><p class="nota">${num(c.asignados)} casos asignados.</p>
+        <div class="filas-barra">${filaBarra('Sin llamar', c.pendientes, c.asignados)}${filaBarra('En gestión', c.en_gestion, c.asignados)}${filaBarra('Efectivas', c.efectivas, c.asignados, null, 'ok')}${filaBarra('Cerrados', c.cerrados, c.asignados)}</div></div>
+      <div class="panel"><h3>Tasas</h3><p class="nota">Pase el cursor por el «?» para ver cómo se calcula cada una.</p>
+        <div class="filas-barra embudo">${filaBarra('Contacto', d.contestadas, d.intentos, pct(d.contestadas, d.intentos))}${filaBarra('Efectividad', d.efectivas, d.contestadas, pct(d.efectivas, d.contestadas), 'ok')}${filaBarra('Rechazo', d.rechazos, d.contestadas, pct(d.rechazos, d.contestadas), 'meta')}</div>
+        <p class="nota" style="margin-top:.8rem">${i_('contacto')} contacto · ${i_('efectividad')} efectividad · ${i_('rechazo')} rechazo · Duración promedio de una efectiva: <b>${fmtDur(d.dur_efectiva) || '—'}</b></p></div>
+    </div>
+    <div class="panel"><h3>Por día</h3>${graficaDias(d.por_dia || [], ['intentos', 'contestadas', 'efectivas'])}</div>`;
+}
+
+function htmlGlobal(d) {
+  const meta = d.meta_total || 800, ef = d.efectivas_total || 0, faltan = Math.max(0, meta - ef);
+  const ritmo = d.dias_restantes ? Math.ceil(faltan / d.dias_restantes) : null;
+  const diasAct = (d.por_dia || []).filter(x => x.efectivas > 0).length, prom = diasAct ? (d.efectivas / diasAct).toFixed(1) : '—';
+  const nc = (d.no_contesta || 0) + (d.ocupado || 0) + (d.buzon || 0);
+  const fallasMax = Math.max(d.no_contesta || 0, d.buzon || 0, d.ocupado || 0, d.fuera_servicio || 0, d.numero_errado || 0, d.rechazos || 0);
+  const munMax = Math.max(1, ...(d.municipios || []).map(m => Math.max(m.cuota || 0, m.efectivas)));
+  const fFin = d.fecha_fin ? new Date(d.fecha_fin + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' }) : '—';
+  return `<div class="hero-meta">
+      <div class="panel"><h3>Avance frente a la meta</h3><div class="cifra-grande">${num(ef)} <small>de ${num(meta)} efectivas · ${pct(ef, meta)}</small></div>
+        <div class="barra-meta"><div style="width:${Math.min(100, ef / meta * 100)}%"></div></div><p class="nota">Faltan <b>${num(faltan)}</b>. Último día de campo: <b>${fFin}</b>.</p></div>
+      <div class="panel"><h3>Días de campo</h3><div class="cifra-grande">${d.dias_restantes ?? '—'}</div><p class="nota">quedan, sin domingos ni festivos</p></div>
+      <div class="panel"><h3>Ritmo necesario ${i_('ritmo')}</h3><div class="cifra-grande">${ritmo ?? '—'}</div><p class="nota">efectivas por día · promedio actual: ${prom}</p></div>
+      <div class="panel"><h3>Pagos comprometidos ${i_('pagos')}</h3><div class="cifra-grande" style="font-size:1.9rem">$${num(d.pagos_total)}</div><p class="nota">a la fecha, todo el campo${d.efectivas_sin_tarifa ? ` · <span class="error">${d.efectivas_sin_tarifa} efectivas sin tarifa</span>` : ''}</p></div>
+    </div>
+    <details class="ajustes-meta panel" style="margin-bottom:1rem"><summary>Ajustar meta, fecha final y festivos</summary>
+      <div class="filtros"><label>Meta <input type="number" id="meta-total" value="${meta}" min="1" style="width:6rem"></label>
+        <label>Último día de campo <input type="date" id="meta-fin" value="${esc(d.fecha_fin || '')}"></label>
+        <label>Festivos <input id="meta-festivos" value="${esc((d.festivos || []).join(', '))}" size="26" title="Fechas AAAA-MM-DD separadas por coma"></label>
+        <button id="meta-guardar" class="primario">Guardar</button></div></details>
+    <div class="kpis">
+      ${kpi('Intentos', num(d.intentos), 'en el rango', 'intentos')}
+      ${kpi('Contestadas', num(d.contestadas), 'contacto ' + pct(d.contestadas, d.intentos), 'contacto')}
+      ${kpi('Efectivas', num(d.efectivas), 'efectividad ' + pct(d.efectivas, d.contestadas), 'efectividad')}
+      ${kpi('Rechazos', num(d.rechazos), 'rechazo ' + pct(d.rechazos, d.contestadas), 'rechazo')}
+      ${kpi('Duración efectiva', fmtDur(d.dur_efectiva) || '—', 'promedio · contestadas ' + (fmtDur(d.dur_contestada) || '—'))}
+      ${kpi('Pagos del rango', '$' + num(d.pagos), `${num(d.no_coincide)} efectivas marcadas «No coincide»`, 'pagos')}
+    </div>
+    <div class="paneles">
+      <div class="panel"><h3>Embudo</h3><p class="nota">De cada número marcado, cuántos contestan y cuántos terminan la encuesta.</p>
+        <div class="filas-barra embudo">${filaBarra('Intentos', d.intentos, d.intentos, num(d.intentos), 'meta')}${filaBarra('Contestadas', d.contestadas, d.intentos, `${num(d.contestadas)} · ${pct(d.contestadas, d.intentos)}`)}${filaBarra('Efectivas', d.efectivas, d.intentos, `${num(d.efectivas)} · ${pct(d.efectivas, d.intentos)}`, 'ok')}</div></div>
+      <div class="panel"><h3>Por qué no se logra ${i_('fallas')}</h3><p class="nota">Resultados de los intentos sin encuesta.</p>
+        <div class="filas-barra">${filaBarra('No contesta', d.no_contesta, fallasMax)}${filaBarra('Buzón / apagado', d.buzon, fallasMax)}${filaBarra('Ocupado', d.ocupado, fallasMax)}${filaBarra('Rechazo', d.rechazos, fallasMax)}${filaBarra('Fuera de servicio', d.fuera_servicio, fallasMax)}${filaBarra('Número errado', d.numero_errado, fallasMax)}</div></div>
+    </div>
+    <div class="panel" style="margin-bottom:1rem"><h3>Por día</h3>${graficaDias(d.por_dia || [], ['intentos', 'contestadas', 'efectivas'])}</div>
+    <div class="paneles">
+      <div class="panel"><h3>Encuestadores</h3><p class="nota">En el rango elegido. Toque una fila para ver el tablero de esa persona.</p>
+        <div style="overflow-x:auto"><table class="tabla-tab"><thead><tr><th>Nombre</th><th class="num">Intentos</th><th class="num">Contest.</th><th class="num">Efectivas</th><th class="num">Efectiv.</th><th class="num">Rechazos</th><th class="num">Pago</th></tr></thead><tbody>
+        ${(d.encuestadores || []).map(e => `<tr data-persona="${e.id}" data-nombre="${esc(e.nombre)}"><td>${esc(e.nombre)}${e.activo ? '' : ' <small>(inactivo)</small>'}</td><td class="num">${num(e.intentos)}</td><td class="num">${num(e.contestadas)}</td><td class="num"><b>${num(e.efectivas)}</b></td><td class="num">${pct(e.efectivas, e.contestadas)}</td><td class="num">${num(e.rechazos)}</td><td class="num">${e.tarifa == null ? '<span class="error">sin tarifa</span>' : '$' + num(e.pagos)}</td></tr>`).join('')}
+        </tbody></table></div></div>
+      <div class="panel"><h3>Municipios: efectivas frente a la cuota</h3><p class="nota">Todo el campo. Cuota proporcional a la población (DANE).</p>
+        <div class="filas-barra" style="max-height:420px;overflow:auto">${(d.municipios || []).map(m => filaMeta(m.municipio, m.efectivas, m.cuota || 0)).join('')}</div></div>
+    </div>`;
+}
+
+async function abrirPersona(id, nombre) {
+  $('per-titulo').textContent = nombre;
+  $('per-contenido').innerHTML = '<p>Cargando…</p>';
+  $('dlg-persona').showModal();
+  const { data, error } = await sb.rpc('enc_tablero_mio', { ...rangoTablero(), p_enc: id });
+  $('per-contenido').innerHTML = error ? `<p class="error">${esc(error.message)}</p>` : `<p class="tab-act">${horaAct(data.actualizado)}</p>` + htmlPersona(data, false);
+}
+$('per-cerrar').onclick = () => $('dlg-persona').close();
+
+async function guardarParametros() {
+  const fest = $('meta-festivos').value.split(',').map(x => x.trim()).filter(Boolean);
+  if (fest.some(f => !/^\d{4}-\d{2}-\d{2}$/.test(f))) return alert('Escriba los festivos como AAAA-MM-DD, separados por coma.');
+  const filas = [{ clave: 'meta_total', valor: Number($('meta-total').value) }, { clave: 'fecha_fin', valor: $('meta-fin').value }, { clave: 'festivos', valor: fest }];
+  const { error } = await sb.from('enc_parametros').upsert(filas.map(f => ({ ...f, actualizado: new Date().toISOString() })));
+  if (error) return alert(error.message);
+  cargarTablero();
+}

@@ -13,13 +13,32 @@
 <body>
   <!-- ============ LOGIN ============ -->
   <section id="vista-login" class="login" hidden>
-    <form id="form-login" class="tarjeta">
-      <h1>Encuestas telefónicas</h1>
-      <label>Correo <input type="email" id="login-correo" required autocomplete="username"></label>
-      <label>Contraseña <input type="password" id="login-clave" required autocomplete="current-password"></label>
-      <button type="submit" class="primario">Entrar</button>
-      <p id="login-error" class="error"></p>
-    </form>
+    <div class="login-caja">
+      <aside class="login-marca">
+        <img src="logo-pacifico-claro.png" alt="Pacífico Consultores" class="login-logo">
+        <div class="login-texto">
+          <p class="login-kicker">INVESTIGACIÓN DE MERCADOS</p>
+          <h1>Estudio de percepción de la imagen de CORNARE 2026</h1>
+          <p>Registro de llamadas y encuestas telefónicas.</p>
+        </div>
+        <p class="login-pie">Powered by Pacific Co · <a href="https://pacificco.com.co" target="_blank" rel="noopener">pacificco.com.co</a> · © 2026 Pacífico Consultores S.A.S. · Versión 2.0</p>
+      </aside>
+      <form id="form-login" class="login-form" novalidate>
+        <span class="login-icono" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14v-3a9 9 0 0 1 18 0v3"/><path d="M21 15a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2z"/><path d="M3 15a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z"/><path d="M18 17v1a3 3 0 0 1-3 3h-3"/></svg></span>
+        <h2>Iniciar sesión</h2>
+        <p class="login-sub">Accede al registro de llamadas con tus credenciales.</p>
+        <label for="login-correo">Usuario</label>
+        <input type="email" id="login-correo" required autocomplete="username" placeholder="Tu correo">
+        <label for="login-clave">Contraseña</label>
+        <div class="login-clave">
+          <input type="password" id="login-clave" required autocomplete="current-password" placeholder="Tu contraseña">
+          <button type="button" id="login-ver" aria-label="Mostrar contraseña" title="Mostrar contraseña"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+        </div>
+        <label class="login-recordar"><input type="checkbox" id="login-recordar"> Recordar usuario</label>
+        <button type="submit" class="login-boton">Ingresar <span aria-hidden="true">→</span></button>
+        <p id="login-error" class="error"></p>
+      </form>
+    </div>
   </section>
 
   <!-- ============ APP ============ -->
@@ -27,7 +46,8 @@
     <header>
       <img src="logo-pacifico.png" alt="Pacífico Consultores" class="logo">
       <nav id="pestanas">
-        <button data-vista="llamar" class="activa">Llamar</button>
+        <button data-vista="tablero" class="activa">Tablero</button>
+        <button data-vista="llamar">Llamar</button>
         <button data-vista="mis-casos">Mis casos</button>
         <button data-vista="asignacion" class="sup">Asignación</button>
         <button data-vista="avance" class="sup">Avance</button>
@@ -46,7 +66,19 @@
     <div id="avisos-meta" class="avisos" hidden></div>
 
     <!-- Llamar -->
-    <main id="vista-llamar" class="vista">
+    <main id="vista-tablero" class="vista">
+      <div class="tab-cab">
+        <div><h2 id="tab-titulo">Mi desempeño</h2><p class="tab-act" id="tab-actualizado"></p></div>
+        <div class="tab-filtros">
+          <div class="seg" id="tab-rango"><button data-r="hoy">Hoy</button><button data-r="7">7 días</button><button data-r="todo" class="activo">Todo el campo</button></div>
+          <label>Desde <input type="date" id="tab-desde"></label><label>Hasta <input type="date" id="tab-hasta"></label>
+          <button id="tab-recargar" title="Actualizar">↻</button>
+        </div>
+      </div>
+      <div id="tab-contenido"></div>
+    </main>
+
+    <main id="vista-llamar" class="vista" hidden>
       <div class="col-caso">
         <div class="tarjeta" id="panel-caso">
           <div class="vacio" id="sin-caso">
@@ -94,6 +126,8 @@
             <input type="datetime-local" id="cierre-rellamar">
           </label>
           <label>Notas <textarea id="cierre-notas" rows="2"></textarea></label>
+          <label class="pqr">Comentario, queja u observación para CORNARE <small>(opcional: solo si la persona quiere dejar algo; escríbalo con sus palabras)</small>
+            <textarea id="cierre-comentario" rows="2"></textarea></label>
           <button id="btn-cerrar" class="primario">Guardar y cerrar caso</button>
           <p id="cierre-error" class="error"></p>
         </div>
@@ -241,6 +275,7 @@
         <div id="instr-preview" class="tarjeta"></div>
       </div>
     </main>
+    <footer class="pie-app">Powered by <b>Pacific Co</b> · <a href="https://pacificco.com.co" target="_blank" rel="noopener">pacificco.com.co</a> · © 2026 Pacífico Consultores S.A.S. · Versión 2.0</footer>
   </div>
 
   <dialog id="dlg-clave">
@@ -263,6 +298,11 @@
       <button type="button" id="cred-cerrar">Listo, ya la copié</button></div>
   </dialog>
 
+  <dialog id="dlg-persona">
+    <div class="rev-cab"><h3 id="per-titulo">Encuestador</h3><button type="button" id="per-cerrar">Cerrar</button></div>
+    <div id="per-contenido"></div>
+  </dialog>
+
   <dialog id="dlg-revision">
     <div class="rev-cab">
       <h3 id="rev-titulo">Revisar llamada</h3>
@@ -271,6 +311,7 @@
     <audio id="rev-audio" controls></audio>
     <p id="rev-audio-msg" class="nota"></p>
     <p class="nota">Respuestas registradas por el encuestador en esta llamada (solo lectura).</p>
+    <p id="rev-comentario" class="rev-comentario" hidden></p>
     <ul id="rev-respuestas" class="rev-respuestas"></ul>
     <fieldset class="rev-calidad">
       <legend>Control de calidad</legend>

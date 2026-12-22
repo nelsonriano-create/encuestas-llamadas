@@ -2,3 +2,5 @@
 -- tarifas por encuesta efectiva y liquidación. Aplicado en Supabase el 22-dic-2026 (migraciones
 -- encuestas_crear_usuarios_desde_app, encuestas_tarifas_liquidacion, encuestas_service_role_perfiles,
 -- encuestas_srv_deshacer_usuario). Ver el detalle en el historial de migraciones del proyecto.
+-- Tableros (migraciones encuestas_tableros, encuestas_tablero_persona): enc_parametros, enc_tablero_mio, enc_tablero_global.
+-- Comentario para CORNARE (migración encuestas_comentario_pqr): enc_llamadas.comentario + enc_guardar_comentario.
