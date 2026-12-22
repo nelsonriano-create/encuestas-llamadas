@@ -645,13 +645,17 @@ $('casos-exportar').onclick = async () => {
     const [casos, resp, llam] = await Promise.all([todo('enc_casos'), todo('enc_respuestas', '*', 'caso_id'), todo('enc_llamadas', '*', 'inicio')]);
     const preg = S.instrumento ? S.instrumento.preguntas.filter(p => !['nota', 'seccion'].includes(p.tipo)) : [];
     const R = Object.fromEntries(resp.map(r => [r.caso_id, r]));
+    const LL = Object.fromEntries(llam.map(l => [l.id, l]));
     const ultima = {}; llam.forEach(l => { if (l.resultado === 'efectiva' || !ultima[l.caso_id]) ultima[l.caso_id] = l; });
     const hojaCasos = casos.map(c => {
       const r = R[c.id] || {}; const rr = r.respuestas || {};
       const fila = {
         id: c.id, telefono: c.telefono, nombre: c.nombre, municipio: c.municipio, prioridad: c.prioridad, estado: c.estado, intentos: c.intentos,
         encuestador: nombrePerfil(c.asignado_a), ultima_llamada: fmtFecha(c.ultima_llamada),
-        grabacion: ultima[c.id] && ultima[c.id].contestada ? ultima[c.id].archivo : '',
+        // La grabación es la de la llamada exacta en que se respondió el formulario (si no hay, la última)
+        ...(() => { const l = (r.llamada_id && LL[r.llamada_id]) || ultima[c.id]; return {
+          llamada_id: l ? l.id : '', fecha_llamada: l ? fmtFecha(l.inicio) : '', duracion_seg: l ? l.duracion_seg : '',
+          grabacion: l && l.contestada ? l.archivo : '' }; })(),
         version_instrumento: r.instrumento_version || '', completada: r.completada ? 'sí' : ''
       };
       for (const [k, v] of Object.entries(c.datos || {})) fila['base_' + k] = v;
