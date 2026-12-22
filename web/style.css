@@ -118,3 +118,8 @@ dialog#dlg-revision::backdrop { background:rgba(15,23,42,.45); }
 
 #aviso-version { position:sticky; top:0; z-index:50; background:#fef3c7; color:#92400e; padding:.5rem 1rem; text-align:center; font-weight:600; }
 #aviso-version button { margin-left:.5rem; }
+#tabla-equipo input { width: 100%; min-width: 6rem; box-sizing: border-box; }
+#tabla-equipo input[name="tarifa"] { min-width: 5rem; max-width: 7rem; }
+#tabla-equipo td.acciones { white-space: nowrap; }
+#tabla-equipo td.acciones button { margin: .1rem; }
+#cred-mensaje { width: 100%; min-width: 22rem; font-family: inherit; }

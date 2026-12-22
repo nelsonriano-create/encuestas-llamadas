@@ -34,6 +34,7 @@
         <button data-vista="llamadas" class="sup">Llamadas</button>
         <button data-vista="casos" class="sup">Casos</button>
         <button data-vista="equipo" class="sup">Equipo</button>
+        <button data-vista="liquidacion" class="sup">Liquidación</button>
         <button data-vista="instrumento" class="sup">Instrumento</button>
       </nav>
       <span id="estado-sip" class="sip desconectado" title="Estado del teléfono">● Teléfono</span>
@@ -204,12 +205,24 @@
     <main id="vista-equipo" class="vista" hidden>
       <div class="tarjeta ancho">
         <h2>Equipo</h2>
-        <p>1) Cree el usuario en Supabase: <em>Authentication → Users → Add user</em> (marque “Auto confirm”).
-          2) Agréguelo aquí por correo. 3) Asígnele una cuenta SIP (enc1, enc2…) con la clave que imprimió el instalador.</p>
-        <div class="filtros"><input id="eq-correo" type="email" placeholder="correo@..."><input id="eq-nombre" placeholder="Nombre completo"><input id="eq-telefono" placeholder="Teléfono" size="12"><input id="eq-documento" placeholder="Documento" size="12">
-          <select id="eq-rol"><option>encuestador</option><option>supervisor</option></select>
-          <button id="eq-agregar" class="primario">Agregar al equipo</button></div>
+        <h3>Nuevo encuestador</h3>
+        <p>La app crea su usuario, le asigna una cuenta de llamadas libre y le muestra una contraseña temporal para enviarle por WhatsApp. Al entrar por primera vez, la app le pide cambiarla.</p>
+        <div class="filtros"><input id="eq-nombre" placeholder="Nombre completo *"><input id="eq-correo" type="email" placeholder="Correo *"><input id="eq-telefono" placeholder="Teléfono (opcional)" size="14"><input id="eq-documento" placeholder="Documento (opcional)" size="14"><input id="eq-tarifa" type="number" min="0" step="100" placeholder="Tarifa por efectiva ($)" size="14">
+          <button id="eq-crear" class="primario">Crear encuestador</button></div>
+        <p id="eq-msg" class="error"></p>
         <table class="tabla" id="tabla-equipo"></table>
+      </div>
+    </main>
+
+    <!-- Liquidación -->
+    <main id="vista-liquidacion" class="vista" hidden>
+      <div class="tarjeta ancho">
+        <h2>Liquidación de pagos</h2>
+        <p>Cuenta solo las encuestas efectivas de casos ENC (las de prueba no cuentan), cada una con la tarifa que tenía la persona cuando la cerró. Las que en la revisión quedaron como «No coincide» se muestran aparte y <b>no se descuentan solas</b>: usted decide.</p>
+        <div class="filtros"><label>Desde <input type="date" id="liq-desde"></label><label>Hasta <input type="date" id="liq-hasta"></label>
+          <button id="liq-calcular" class="primario">Calcular</button><button id="liq-exportar">Exportar a Excel</button></div>
+        <table class="tabla" id="tabla-liq"></table>
+        <p id="liq-msg" class="error"></p>
       </div>
     </main>
 
@@ -240,6 +253,14 @@
       <div class="botones"><button type="submit" class="primario" id="clave-guardar">Guardar</button>
         <button type="button" id="clave-cancelar">Cancelar</button></div>
     </form>
+  </dialog>
+
+  <dialog id="dlg-credenciales">
+    <h3 id="cred-titulo">Usuario creado</h3>
+    <p>Esta contraseña se muestra <b>una sola vez</b>. Cópiela ahora y envíela a la persona.</p>
+    <textarea id="cred-mensaje" rows="8" readonly></textarea>
+    <div class="botones"><button type="button" class="primario" id="cred-copiar">Copiar mensaje para WhatsApp</button>
+      <button type="button" id="cred-cerrar">Listo, ya la copié</button></div>
   </dialog>
 
   <dialog id="dlg-revision">

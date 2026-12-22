@@ -35,6 +35,16 @@ async function iniciar() {
     await sb.auth.signOut(); return mostrarLogin();
   }
   S.perfil = perfil;
+  if (session.user.user_metadata?.debe_cambiar_clave) {
+    // Primer ingreso (o contraseña restablecida): debe crear su propia contraseña antes de usar la app.
+    $('vista-login').hidden = true;
+    S.claveObligatoria = true;
+    $('clave-nueva').value = ''; $('clave-repetir').value = '';
+    $('clave-msg').textContent = 'Bienvenido. Antes de empezar, cree su propia contraseña (mínimo 8 caracteres).';
+    $('clave-cancelar').hidden = true;
+    $('dlg-clave').showModal();
+    return;
+  }
   $('vista-login').hidden = true; $('app').hidden = false;
   $('usuario-nombre').textContent = perfil.nombre || perfil.correo;
   document.querySelectorAll('.sup').forEach(b => b.hidden = perfil.rol !== 'supervisor');
@@ -63,7 +73,7 @@ $('form-clave').onsubmit = async ev => {
   if (a.length < 8) { $('clave-msg').textContent = 'Use al menos 8 caracteres.'; return; }
   if (a !== b) { $('clave-msg').textContent = 'Las dos contraseñas no coinciden.'; return; }
   $('clave-guardar').disabled = true;
-  const { error } = await sb.auth.updateUser({ password: a });
+  const { error } = await sb.auth.updateUser(S.claveObligatoria ? { password: a, data: { debe_cambiar_clave: false } } : { password: a });
   $('clave-guardar').disabled = false;
   if (error) {
     $('clave-msg').textContent = /reauth|recent/i.test(error.message)
@@ -74,6 +84,12 @@ $('form-clave').onsubmit = async ev => {
     return;
   }
   $('dlg-clave').close();
+  if (S.claveObligatoria) {
+    S.claveObligatoria = false; $('clave-cancelar').hidden = false;
+    await sb.auth.refreshSession();
+    alert('Listo. Use esta contraseña cada vez que entre.');
+    return iniciar();
+  }
   alert('Contraseña cambiada. Úsela la próxima vez que entre.');
 };
 $('btn-salir').onclick = async () => {
@@ -89,7 +105,7 @@ window.addEventListener('beforeunload', e => { if (S.sesion || S.llamadaAbierta)
 document.querySelectorAll('#pestanas button').forEach(b => b.onclick = () => {
   document.querySelectorAll('#pestanas button').forEach(x => x.classList.toggle('activa', x === b));
   document.querySelectorAll('.vista').forEach(v => v.hidden = v.id !== 'vista-' + b.dataset.vista);
-  const carga = { 'mis-casos': cargarMisCasos, asignacion: cargarAsignacion, avance: cargarAvance, llamadas: cargarLlamadas, equipo: cargarEquipo, instrumento: mostrarInstrumento }[b.dataset.vista];
+  const carga = { 'mis-casos': cargarMisCasos, asignacion: cargarAsignacion, avance: cargarAvance, llamadas: cargarLlamadas, equipo: cargarEquipo, liquidacion: cargarLiquidacion, instrumento: mostrarInstrumento }[b.dataset.vista];
   carga && carga();
 });
 
@@ -856,30 +872,133 @@ $('casos-exportar').onclick = async () => {
 // ====================================================================
 // Equipo (supervisor)
 // ====================================================================
-async function cargarEquipo() {
-  await cargarPerfiles();
-  $('tabla-equipo').innerHTML = '<tr><th>Correo</th><th>Nombre</th><th>Teléfono</th><th>Documento</th><th>Rol</th><th>Cuenta SIP</th><th>Clave SIP</th><th>Activo</th><th></th></tr>' +
-    PERFILES.map(p => `<tr data-id="${p.id}"><td>${esc(p.correo)}</td><td><input name="nombre" value="${esc(p.nombre)}"></td><td><input name="telefono" value="${esc(p.telefono)}" size="11"></td><td><input name="documento" value="${esc(p.documento)}" size="11"></td>
-      <td><select name="rol"><option ${p.rol === 'encuestador' ? 'selected' : ''}>encuestador</option><option ${p.rol === 'supervisor' ? 'selected' : ''}>supervisor</option></select></td>
-      <td><input name="sip_usuario" value="${esc(p.sip_usuario)}" placeholder="enc1" size="6"></td>
-      <td><input name="sip_clave" value="${esc(p.sip_clave)}" type="password" size="14"></td>
-      <td><input name="activo" type="checkbox" ${p.activo ? 'checked' : ''}></td><td><button data-guardar>Guardar</button></td></tr>`).join('');
+const pesos = v => v == null || v === '' ? '' : '$' + Number(v).toLocaleString('es-CO');
+let TARIFAS = {};
+async function cargarTarifas() {
+  const { data } = await sb.from('enc_tarifas').select('encuestador,tarifa,desde').order('desde');
+  TARIFAS = {}; (data || []).forEach(t => { TARIFAS[t.encuestador] = t.tarifa; });
 }
-$('eq-agregar').onclick = async () => {
-  const { error } = await sb.rpc('enc_agregar_miembro', { p_correo: $('eq-correo').value, p_rol: $('eq-rol').value, p_nombre: $('eq-nombre').value || null,
-    p_telefono: $('eq-telefono').value || null, p_documento: $('eq-documento').value || null });
-  if (error) return alert(error.message);
-  $('eq-correo').value = ''; $('eq-nombre').value = ''; $('eq-telefono').value = ''; $('eq-documento').value = ''; cargarEquipo();
+// Una tarifa nueva vale desde ahora; la primera de cada persona vale también para lo que ya hizo.
+async function guardarTarifa(id, valor) {
+  if (valor === '' || valor == null || Number(valor) === Number(TARIFAS[id])) return null;
+  const fila = { encuestador: id, tarifa: Number(valor) };
+  if (TARIFAS[id] == null) fila.desde = '2000-01-01T00:00:00Z';
+  const { error } = await sb.from('enc_tarifas').insert(fila);
+  return error;
+}
+async function cargarEquipo() {
+  await Promise.all([cargarPerfiles(), cargarTarifas()]);
+  $('tabla-equipo').innerHTML = '<tr><th>Correo</th><th>Nombre</th><th>Teléfono</th><th>Documento</th><th>Rol</th><th>Tarifa por efectiva</th><th>Cuenta de llamadas</th><th>Estado</th><th></th></tr>' +
+    PERFILES.map(p => {
+      const yo = p.id === S.perfil.id;
+      return `<tr data-id="${p.id}" class="${p.activo ? '' : 'fila-cerrado'}"><td>${esc(p.correo)}</td><td><input name="nombre" value="${esc(p.nombre)}"></td><td><input name="telefono" value="${esc(p.telefono)}" size="11"></td><td><input name="documento" value="${esc(p.documento)}" size="11"></td>
+      <td>${yo ? esc(p.rol) : `<select name="rol"><option ${p.rol === 'encuestador' ? 'selected' : ''}>encuestador</option><option ${p.rol === 'supervisor' ? 'selected' : ''}>supervisor</option></select>`}</td>
+      <td><input name="tarifa" type="number" min="0" step="100" value="${TARIFAS[p.id] ?? ''}" size="8"></td>
+      <td>${esc(p.sip_usuario || '—')}</td><td>${p.activo ? 'Activo' : 'Desactivado'}</td>
+      <td class="acciones"><button data-guardar>Guardar</button>${yo ? '' : (p.activo ? '<button data-accion="desactivar">Desactivar</button>' : '<button data-accion="reactivar">Reactivar</button>') +
+        (p.creado_por_app ? ' <button data-accion="restablecer">Nueva contraseña</button>' : '')}</td></tr>`;
+    }).join('');
+}
+// Acciones con permisos de administración: las hace la función de servidor enc-usuarios (verifica que sea supervisor).
+async function usuariosServidor(cuerpo) {
+  const { data, error } = await sb.functions.invoke('enc-usuarios', { body: cuerpo });
+  if (error) {
+    let msg = error.message;
+    try { msg = (await error.context.json()).error || msg; } catch { }
+    throw new Error(msg);
+  }
+  return data;
+}
+function mostrarCredenciales(titulo, nombre, correo, clave) {
+  $('cred-titulo').textContent = titulo;
+  $('cred-mensaje').value = `Hola${nombre ? ' ' + nombre.split(' ')[0] : ''}. Estos son sus datos para entrar a la app de encuestas de Pacífico Consultores:\n\n` +
+    `Enlace: ${location.origin}${location.pathname}\nCorreo: ${correo}\nContraseña temporal: ${clave}\n\n` +
+    `Al entrar, la app le pedirá crear su propia contraseña. Use Chrome o Edge en el computador, con audífonos y micrófono.`;
+  $('dlg-credenciales').showModal();
+}
+$('cred-copiar').onclick = async () => {
+  try { await navigator.clipboard.writeText($('cred-mensaje').value); $('cred-copiar').textContent = 'Copiado ✔'; }
+  catch { $('cred-mensaje').select(); document.execCommand('copy'); $('cred-copiar').textContent = 'Copiado ✔'; }
+};
+$('cred-cerrar').onclick = () => { $('cred-mensaje').value = ''; $('cred-copiar').textContent = 'Copiar mensaje para WhatsApp'; $('dlg-credenciales').close(); };
+$('eq-crear').onclick = async () => {
+  const nombre = $('eq-nombre').value.trim(), correo = $('eq-correo').value.trim();
+  $('eq-msg').textContent = '';
+  if (!nombre || !correo) { $('eq-msg').textContent = 'Escriba el nombre y el correo.'; return; }
+  $('eq-crear').disabled = true;
+  try {
+    const r = await usuariosServidor({ accion: 'crear', nombre, correo, telefono: $('eq-telefono').value.trim(), documento: $('eq-documento').value.trim() });
+    await cargarTarifas();
+    const errT = await guardarTarifa(r.id, $('eq-tarifa').value);
+    if (errT) alert('El usuario quedó creado, pero no se guardó la tarifa: ' + errT.message);
+    ['eq-nombre', 'eq-correo', 'eq-telefono', 'eq-documento', 'eq-tarifa'].forEach(id => $(id).value = '');
+    await cargarEquipo();
+    mostrarCredenciales(`Encuestador creado (cuenta de llamadas ${r.sip})`, nombre, r.correo, r.clave);
+  } catch (e) { $('eq-msg').textContent = e.message; }
+  finally { $('eq-crear').disabled = false; }
 };
 $('tabla-equipo').onclick = async ev => {
-  if (!('guardar' in ev.target.dataset)) return;
-  const tr = ev.target.closest('tr'); const v = n => tr.querySelector(`[name="${n}"]`);
-  const { error } = await sb.from('enc_perfiles').update({
-    nombre: v('nombre').value || null, telefono: v('telefono').value || null, documento: v('documento').value || null, rol: v('rol').value, sip_usuario: v('sip_usuario').value.trim() || null,
-    sip_clave: v('sip_clave').value || null, activo: v('activo').checked
-  }).eq('id', tr.dataset.id);
-  ev.target.textContent = error ? 'Error' : 'Guardado ✔';
-  if (error) alert(error.message);
+  const tr = ev.target.closest('tr'); if (!tr || !tr.dataset.id) return;
+  const p = PERFILES.find(x => x.id === tr.dataset.id);
+  if ('guardar' in ev.target.dataset) {
+    const v = n => tr.querySelector(`[name="${n}"]`);
+    const cambios = { nombre: v('nombre').value || null, telefono: v('telefono').value || null, documento: v('documento').value || null };
+    if (v('rol')) cambios.rol = v('rol').value;
+    let { error } = await sb.from('enc_perfiles').update(cambios).eq('id', tr.dataset.id);
+    if (!error) error = await guardarTarifa(tr.dataset.id, v('tarifa').value);
+    if (!error) await cargarTarifas();
+    ev.target.textContent = error ? 'Error' : 'Guardado ✔';
+    if (error) alert(error.message);
+    return;
+  }
+  const accion = ev.target.dataset.accion; if (!accion) return;
+  const preguntas = {
+    desactivar: `¿Desactivar a ${p.nombre || p.correo}? No podrá entrar y su cuenta de llamadas (${p.sip_usuario || 'ninguna'}) queda libre para otra persona. Sus llamadas y encuestas se conservan.`,
+    reactivar: `¿Reactivar a ${p.nombre || p.correo}? Se le asigna una cuenta de llamadas libre.`,
+    restablecer: `¿Darle una contraseña nueva a ${p.nombre || p.correo}? La actual deja de servir.`
+  };
+  if (!confirm(preguntas[accion])) return;
+  ev.target.disabled = true;
+  try {
+    const r = await usuariosServidor({ accion, id: p.id });
+    await cargarEquipo();
+    if (accion === 'restablecer') mostrarCredenciales('Contraseña nueva', p.nombre, r.correo, r.clave);
+    else if (r.aviso) alert(r.aviso);
+  } catch (e) { alert(e.message); ev.target.disabled = false; }
+};
+
+// ====================================================================
+// Liquidación (supervisor)
+// ====================================================================
+const hoyBogota = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+let LIQ = [];
+async function cargarLiquidacion() {
+  if (!$('liq-desde').value) $('liq-desde').value = '2026-12-22';
+  if (!$('liq-hasta').value) $('liq-hasta').value = hoyBogota();
+  $('liq-msg').textContent = '';
+  const { data, error } = await sb.rpc('enc_liquidacion', { p_desde: $('liq-desde').value, p_hasta: $('liq-hasta').value });
+  if (error) { $('liq-msg').textContent = error.message; return; }
+  LIQ = data || [];
+  const t = LIQ.reduce((a, r) => ({ e: a.e + r.efectivas, v: a.v + Number(r.total), n: a.n + r.no_coincide, nv: a.nv + Number(r.valor_no_coincide) }), { e: 0, v: 0, n: 0, nv: 0 });
+  $('tabla-liq').innerHTML = '<tr><th>Encuestador</th><th class="num">Tarifa actual</th><th class="num">Efectivas</th><th class="num">Total a pagar</th><th class="num">De esas, «No coincide»</th><th class="num">Valor «No coincide»</th></tr>' +
+    LIQ.map(r => `<tr><td>${esc(r.nombre || r.correo)}${r.sin_tarifa ? ` <span class="error">(${r.sin_tarifa} sin tarifa)</span>` : ''}</td><td class="num">${pesos(r.tarifa_actual) || '<span class="error">sin tarifa</span>'}</td>
+      <td class="num">${r.efectivas}</td><td class="num"><b>${pesos(r.total)}</b></td><td class="num">${r.no_coincide || ''}</td><td class="num">${r.no_coincide ? pesos(r.valor_no_coincide) : ''}</td></tr>`).join('') +
+    `<tr><th>Total</th><th></th><th class="num">${t.e}</th><th class="num">${pesos(t.v)}</th><th class="num">${t.n || ''}</th><th class="num">${t.n ? pesos(t.nv) : ''}</th></tr>`;
+}
+$('liq-calcular').onclick = cargarLiquidacion;
+$('liq-exportar').onclick = async () => {
+  await cargarLiquidacion();
+  const { data: det, error } = await sb.rpc('enc_liquidacion_detalle', { p_desde: $('liq-desde').value, p_hasta: $('liq-hasta').value });
+  if (error) { $('liq-msg').textContent = error.message; return; }
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(LIQ.map(r => ({
+    encuestador: r.nombre || r.correo, correo: r.correo, tarifa_actual: r.tarifa_actual == null ? null : Number(r.tarifa_actual),
+    efectivas: r.efectivas, total_a_pagar: Number(r.total), efectivas_no_coincide: r.no_coincide,
+    valor_no_coincide: Number(r.valor_no_coincide), efectivas_sin_tarifa: r.sin_tarifa }))), 'Liquidación');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((det || []).map(d => ({
+    encuestador: d.encuestador, caso: d.caso_id, fecha: fmtFecha(d.fecha), tarifa: d.tarifa == null ? null : Number(d.tarifa),
+    revision: ETQ_REV[d.revision] || (d.revision ? d.revision : 'Sin revisar') }))), 'Detalle');
+  XLSX.writeFile(wb, `liquidacion_${$('liq-desde').value}_a_${$('liq-hasta').value}.xlsx`);
 };
 
 // ====================================================================
