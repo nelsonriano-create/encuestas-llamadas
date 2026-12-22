@@ -1,4 +1,4 @@
--- PENDIENTE DE APLICAR EN SUPABASE: lo autoriza el supervisor.
+-- Aplicado en Supabase el 22-dic-2026 (migración encuestas_generales_y_relevos), autorizado por el supervisor.
 -- 1) Las efectivas de casos "Sin reporte" (generales) suman a la cuota del municipio que la persona dijo en la P2.
 -- 2) Al cerrar una asignación o desactivar a un encuestador, sus casos en gestión quedan libres para otra persona.
 -- No cambia enc_casos.municipio (base protegida), ni llamadas, respuestas, grabaciones o pagos.
