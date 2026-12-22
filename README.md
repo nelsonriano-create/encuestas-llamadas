@@ -96,17 +96,16 @@ Cada 30 minutos el servidor publica `manifiesto.json`, la lista de las grabacion
 
 La hoja **Verificación** resume cuántas efectivas tienen su audio y lista las que tienen problema. Nada se borra.
 
-**Conectar Google Drive (una sola vez):**
+**Conectar Google Drive (una sola vez, desde un computador con Windows):**
 
-1. En su computador (Windows), descargue rclone desde https://rclone.org/downloads/ (Windows, Intel/AMD 64 bit) y descomprímalo.
-2. En la consola de Vultr escriba `rclone config` y responda así:
-   - `n` (remoto nuevo), nombre `drive`, tipo `drive`.
-   - Deje en blanco `client_id` y `client_secret`.
-   - En `scope` elija `drive.file`: rclone solo ve lo que él mismo crea.
-   - Deje en blanco `service_account_file`, responda `n` a las opciones avanzadas y `n` a "Use web browser to automatically authenticate".
-3. La consola muestra una línea `rclone authorize "drive" "..."`. Ejecútela en el computador, en la carpeta de rclone (`rclone.exe authorize "drive" "..."`). Se abre el navegador: entre con la cuenta de Google que va a compartir con el cliente.
-4. Copie el código que aparece en el computador, péguelo en la consola de Vultr y termine con `n` (no es unidad compartida), `y` y `q`.
-5. Ejecute `/usr/local/bin/encuestas-manifiesto` para la primera copia. Aparece en Drive la carpeta **grabaciones-encuestas**: compártala solo con las personas del cliente que deben verificar.
+Se hace por SSH desde PowerShell y no desde la consola web de Vultr, porque así se puede copiar y pegar, y Google devuelve la autorización directo al servidor por el túnel. No hay que copiar códigos ni claves de Google. El permiso es `drive.file`: rclone solo ve la carpeta que él mismo crea.
+
+1. Abra PowerShell y escriba `ssh -L 53682:127.0.0.1:53682 root@45.77.94.145`. Responda `yes` y pegue la contraseña de root que muestra el panel de Vultr (clic derecho pega; no se ve mientras escribe).
+2. Cuando nadie esté en llamada, actualice: `curl -fsSL https://raw.githubusercontent.com/nelsonriano-create/encuestas-llamadas/main/servidor/arrancar.sh | bash` (termina en LISTO).
+3. Ejecute `rclone config create drive drive scope=drive.file --auth-no-open-browser`. Aparece un enlace `http://127.0.0.1:53682/auth?state=…`.
+4. Copie ese enlace (selecciónelo y clic derecho) y ábralo en el navegador del mismo computador. Entre con la cuenta de Google y pulse Permitir. El navegador dice *Success*, y PowerShell termina mostrando la configuración de `[drive]`.
+5. Ejecute `/usr/local/bin/encuestas-manifiesto && rclone lsf drive:grabaciones-encuestas`. Debe listar los .mp3. En Drive aparece la carpeta privada **grabaciones-encuestas**.
+6. Escriba `exit`.
 
 ## Archivos
 
