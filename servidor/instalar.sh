@@ -94,6 +94,18 @@ window.CONFIG = {
 };
 CFG
 
+echo "==> Firewall"
+ufw --force reset >/dev/null
+ufw default deny incoming; ufw default allow outgoing
+ufw allow 22/tcp; ufw allow 80/tcp; ufw allow 443/tcp
+ufw allow 10000:10200/udp            # audio (RTP)
+if [ -n "${LIWA_IP:-}" ]; then
+  for ip in $LIWA_IP; do ufw allow from "$ip" to any port 5060 proto udp; done
+else
+  ufw allow 5060/udp
+fi
+ufw --force enable
+
 echo "==> HTTPS"
 if [ ! -f /etc/letsencrypt/live/$DOMINIO/fullchain.pem ]; then
   rm -f /etc/nginx/sites-enabled/default
@@ -112,18 +124,6 @@ nginx -t && systemctl reload nginx
 mkdir -p /etc/letsencrypt/renewal-hooks/deploy
 printf '#!/bin/sh\nsystemctl reload nginx\n' > /etc/letsencrypt/renewal-hooks/deploy/nginx.sh
 chmod +x /etc/letsencrypt/renewal-hooks/deploy/nginx.sh
-
-echo "==> Firewall"
-ufw --force reset >/dev/null
-ufw default deny incoming; ufw default allow outgoing
-ufw allow 22/tcp; ufw allow 80/tcp; ufw allow 443/tcp
-ufw allow 10000:10200/udp            # audio (RTP)
-if [ -n "${LIWA_IP:-}" ]; then
-  for ip in $LIWA_IP; do ufw allow from "$ip" to any port 5060 proto udp; done
-else
-  ufw allow 5060/udp
-fi
-ufw --force enable
 
 echo "==> Copia diaria a Google Drive (solo si existe el remoto rclone 'drive')"
 cat > /etc/cron.d/encuestas-respaldo <<'CRON'
