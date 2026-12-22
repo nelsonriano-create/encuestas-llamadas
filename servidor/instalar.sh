@@ -12,7 +12,9 @@ cd "$(dirname "$0")"
 RAIZ=$(cd .. && pwd)
 [ -f config.env ] || { echo "Falta servidor/config.env (copie config.env.ejemplo)"; exit 1; }
 set -a; source ./config.env; set +a
-: "${DOMINIO:?}" "${CORREO_CERT:?}" "${SUPABASE_URL:?}" "${SUPABASE_ANON_KEY:?}" "${LIWA_HOST:?}" "${LIWA_DID:?}"
+: "${DOMINIO:?}" "${SUPABASE_URL:?}" "${SUPABASE_ANON_KEY:?}"
+# Sin datos de Liwa todavía: se instala igual (funcionan las pruebas de eco y grabación); luego se reinstala.
+LIWA_HOST=${LIWA_HOST:-127.0.0.2}; LIWA_DID=${LIWA_DID:-6010000000}
 LIWA_PUERTO=${LIWA_PUERTO:-5060}; N_ENCUESTADORES=${N_ENCUESTADORES:-6}; PREFIJO=${PREFIJO:-}
 
 echo "==> Paquetes"
@@ -93,7 +95,8 @@ if [ ! -f /etc/letsencrypt/live/$DOMINIO/fullchain.pem ]; then
 server { listen 80; server_name $DOMINIO; location /.well-known/acme-challenge/ { root /var/www/html; } }
 ACME
   systemctl reload nginx || systemctl restart nginx
-  certbot certonly --webroot -w /var/www/html -d "$DOMINIO" -m "$CORREO_CERT" --agree-tos -n
+  if [ -n "${CORREO_CERT:-}" ]; then CORREO_ARG=(-m "$CORREO_CERT"); else CORREO_ARG=(--register-unsafely-without-email); fi
+  certbot certonly --webroot -w /var/www/html -d "$DOMINIO" "${CORREO_ARG[@]}" --agree-tos -n
   rm -f /etc/nginx/sites-enabled/acme
 fi
 sed -e "s|__DOMINIO__|$DOMINIO|g" -e "s|__SECRETO__|$SECRETO|g" "$RAIZ/servidor/nginx-encuestas.conf" > /etc/nginx/sites-available/encuestas
