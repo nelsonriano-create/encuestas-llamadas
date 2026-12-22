@@ -20,7 +20,7 @@ LIWA_PUERTO=${LIWA_PUERTO:-5060}; CODEC=${CODEC:-alaw}; N_ENCUESTADORES=${N_ENCU
 echo "==> Paquetes"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q asterisk asterisk-core-sounds-en-gsm nginx certbot lame ufw rclone openssl curl
+apt-get install -y -q asterisk asterisk-core-sounds-en-gsm nginx certbot lame ufw rclone openssl curl git rsync
 
 IP_PUBLICA=$(curl -4 -s https://api.ipify.org)
 echo "    IP pública: $IP_PUBLICA"
@@ -94,6 +94,41 @@ window.CONFIG = {
 };
 CFG
 
+echo "==> Actualización automática de la app web (cada 5 min, sin root)"
+id encuestas-web >/dev/null 2>&1 || useradd --system --home /var/lib/encuestas-web --shell /usr/sbin/nologin encuestas-web
+mkdir -p /var/lib/encuestas-web
+rm -rf /var/lib/encuestas-web/repo
+git clone -q "$(git -C "$RAIZ" remote get-url origin)" /var/lib/encuestas-web/repo
+git -C /var/lib/encuestas-web/repo checkout -q -B main "$(git -C "$RAIZ" rev-parse HEAD)"
+git -C /var/lib/encuestas-web/repo branch -q -u origin/main main
+chown -R encuestas-web:encuestas-web /var/lib/encuestas-web /opt/encuestas/web
+chown root:root /opt/encuestas/web/config.js && chmod 644 /opt/encuestas/web/config.js
+install -m 755 "$RAIZ/servidor/actualizar-web.sh" /usr/local/bin/encuestas-actualizar-web
+cat > /etc/systemd/system/encuestas-actualizar-web.service <<'UNIT'
+[Unit]
+Description=Actualiza la app web de encuestas desde GitHub
+After=network-online.target
+[Service]
+Type=oneshot
+User=encuestas-web
+ExecStart=/usr/local/bin/encuestas-actualizar-web
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/encuestas-web /opt/encuestas/web
+PrivateTmp=yes
+UNIT
+cat > /etc/systemd/system/encuestas-actualizar-web.timer <<'UNIT'
+[Unit]
+Description=Revisa cada 5 minutos si hay versión nueva de la app web
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now encuestas-actualizar-web.timer
+
 echo "==> Firewall"
 ufw --force reset >/dev/null
 ufw default deny incoming; ufw default allow outgoing
@@ -133,11 +168,11 @@ CRON
 echo
 echo "====================================================================="
 echo " LISTO. Pasos que faltan:"
-echo " 1) En Supabase > SQL Editor ejecute:"
-echo "    insert into enc_config_privada values ('secure_link_secreto','$SECRETO')"
+echo " 1) Si es la primera instalación, guarde el secreto en Supabase (SQL Editor):"
+echo "    insert into enc_config_privada values ('secure_link_secreto', '<contenido de /etc/encuestas/secreto>')"
 echo "      on conflict (clave) do update set valor = excluded.valor;"
-echo " 2) Cuentas SIP para asignar a cada encuestador (pestaña Equipo de la app):"
-cat "$CRED" | sed 's/^/      /'
+echo " 2) Claves SIP de los encuestadores (no se muestran aquí): cat /etc/encuestas/cuentas-sip.txt"
+echo "    La app web se actualiza sola cada 5 min (log: journalctl -u encuestas-actualizar-web)."
 echo " 3) Si Liwa autentica por IP, deles esta IP: $IP_PUBLICA"
 echo " 4) Abra https://$DOMINIO"
 echo "====================================================================="

@@ -82,6 +82,11 @@ En el servidor: `rclone config` → nuevo remoto llamado **`drive`**, tipo Googl
 2. Descargue las grabaciones: `scp -r root@IP:/var/grabaciones ./grabaciones` (o desde Drive).
 3. Borre el servidor en el panel del proveedor (deja de cobrar) y anule el saldo/número en Liwa si no sigue.
 
+## Actualizaciones
+
+- **App web (HTML/JS/CSS):** se actualiza sola. Cada 5 minutos el servidor revisa `main` en GitHub y copia la carpeta `web/`. Esto lo hace un usuario sin privilegios (`encuestas-web`), que no ejecuta nada del repositorio y no reinicia Asterisk ni nginx, así que no corta llamadas. Para ver la versión nueva, recargue la página entre llamadas. Registro: `journalctl -u encuestas-actualizar-web`.
+- **Asterisk, nginx o instalador:** se actualizan a mano con el comando de `arrancar.sh`. Ese comando reinicia Asterisk, así que hágalo cuando nadie esté en llamada.
+
 ## Archivos
 
 | Ruta | Qué es |
