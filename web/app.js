@@ -525,12 +525,16 @@ async function cargarAsignacion() {
   const R = Object.fromEntries(r.data.map(x => [x.municipio, x]));
   const activas = a.data.filter(x => x.activa);
   const munis = [...c.data.map(x => x.municipio), ...r.data.map(x => x.municipio).filter(m => !c.data.some(x => x.municipio === m))];
-  const encs = PERFILES.filter(p => p.activo && p.rol === 'encuestador');
+  // Listas desplegables en orden alfabético (sin que las tildes lo alteren); las tablas siguen por población.
+  const alfa = (a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' });
+  const conCuota = new Set(c.data.map(x => x.municipio));
+  const munisAlfa = [...munis].sort((a, b) => conCuota.has(b) - conCuota.has(a) || alfa(a, b)); // sin cuota propia, al final
+  const encs = PERFILES.filter(p => p.activo && p.rol === 'encuestador').sort((a, b) => alfa(a.nombre || a.correo, b.nombre || b.correo));
   const selE = $('asig-encuestador'), vE = selE.value;
   selE.innerHTML = '<option value="">— elija —</option>' + encs.map(p => `<option value="${p.id}">${esc(p.nombre || p.correo)}</option>`).join('');
   selE.value = vE;
   const selM = $('asig-municipio'), vM = selM.value;
-  selM.innerHTML = '<option value="">— elija —</option>' + munis.map(m => `<option value="${esc(m)}">${esc(m)} (${(R[m] || {}).libres || 0} libres)</option>`).join('');
+  selM.innerHTML = '<option value="">— elija —</option>' + munisAlfa.map(m => `<option value="${esc(m)}">${esc(m)} (${(R[m] || {}).libres || 0} libres)</option>`).join('');
   selM.value = vM;
   const cumplidas = activas.filter(x => x.efectivas >= x.meta);
   $('asig-avisos').innerHTML = cumplidas.map(x => `<div class="aviso">✔ <b>${esc(x.nombre_encuestador)}</b> cumplió la meta en <b>${esc(x.municipio)}</b> (${x.efectivas} de ${x.meta}). Puede cerrarlo y asignarle otro municipio, o dejarlo seguir.</div>`).join('');
