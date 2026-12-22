@@ -95,3 +95,8 @@ code { background:var(--gris); padding:0 .3em; border-radius:4px; }
 .asig-form label { display:inline-flex; flex-direction:column; margin:0 .4em 0 0; font-size:.85em; color:#56687F; }
 .asig-form { align-items:end; }
 .nota { color:#56687F; font-size:.9em; }
+
+dialog#dlg-clave { border:1px solid var(--borde); border-radius:10px; padding:1.2em; width:min(380px, 92vw); }
+dialog#dlg-clave::backdrop { background:rgba(15,23,42,.45); }
+dialog#dlg-clave h3 { margin-top:0; }
+.ayuda-clave { font-size:.85em; color:#6b7280; }

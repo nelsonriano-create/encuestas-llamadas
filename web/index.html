@@ -38,6 +38,7 @@
       </nav>
       <span id="estado-sip" class="sip desconectado" title="Estado del teléfono">● Teléfono</span>
       <span id="usuario-nombre"></span>
+      <button id="btn-clave" class="enlace">Cambiar contraseña</button>
       <button id="btn-salir" class="enlace">Salir</button>
     </header>
 
@@ -229,6 +230,18 @@
       </div>
     </main>
   </div>
+
+  <dialog id="dlg-clave">
+    <form id="form-clave" method="dialog">
+      <h3>Cambiar contraseña</h3>
+      <p class="ayuda-clave">Si usa este mismo correo en otras aplicaciones de Pacífico (por ejemplo Nisaba), la contraseña también cambia allí.</p>
+      <label>Nueva contraseña <input type="password" id="clave-nueva" minlength="8" required autocomplete="new-password"></label>
+      <label>Repítala <input type="password" id="clave-repetir" minlength="8" required autocomplete="new-password"></label>
+      <p id="clave-msg" class="error"></p>
+      <div class="botones"><button type="submit" class="primario" id="clave-guardar">Guardar</button>
+        <button type="button" id="clave-cancelar">Cancelar</button></div>
+    </form>
+  </dialog>
 
   <audio id="audio-remoto" autoplay></audio>
   <script type="module" src="app.js"></script>

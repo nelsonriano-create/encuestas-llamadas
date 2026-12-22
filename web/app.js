@@ -49,6 +49,31 @@ $('form-login').onsubmit = async ev => {
   if (error) { $('login-error').textContent = 'Correo o contraseña incorrectos.'; return; }
   iniciar();
 };
+// Cambiar contraseña (usuario con sesión iniciada)
+$('btn-clave').onclick = () => {
+  $('clave-nueva').value = ''; $('clave-repetir').value = ''; $('clave-msg').textContent = '';
+  $('dlg-clave').showModal();
+};
+$('clave-cancelar').onclick = () => $('dlg-clave').close();
+$('form-clave').onsubmit = async ev => {
+  ev.preventDefault();
+  const a = $('clave-nueva').value, b = $('clave-repetir').value;
+  if (a.length < 8) { $('clave-msg').textContent = 'Use al menos 8 caracteres.'; return; }
+  if (a !== b) { $('clave-msg').textContent = 'Las dos contraseñas no coinciden.'; return; }
+  $('clave-guardar').disabled = true;
+  const { error } = await sb.auth.updateUser({ password: a });
+  $('clave-guardar').disabled = false;
+  if (error) {
+    $('clave-msg').textContent = /reauth|recent/i.test(error.message)
+      ? 'Por seguridad, cierre sesión, vuelva a entrar y cámbiela enseguida.'
+      : /same|different/i.test(error.message) ? 'La nueva contraseña debe ser distinta a la actual.'
+      : /weak|short|characters/i.test(error.message) ? 'La contraseña es muy débil: use letras, números y al menos 8 caracteres.'
+      : 'No se pudo cambiar: ' + error.message;
+    return;
+  }
+  $('dlg-clave').close();
+  alert('Contraseña cambiada. Úsela la próxima vez que entre.');
+};
 $('btn-salir').onclick = async () => {
   if (S.llamadaAbierta && !confirm('Tiene un intento sin cerrar. ¿Salir de todas formas?')) return;
   try { S.ua && S.ua.stop(); } catch { }
