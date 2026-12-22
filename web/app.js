@@ -809,6 +809,131 @@ $('casos-exportar').onclick = async () => {
 };
 
 // ====================================================================
+// Paquete de entrega al cliente: un .zip con el Excel y la carpeta "grabaciones".
+// Los enlaces del Excel son relativos (grabaciones/ARCHIVO.mp3): funcionan sin internet
+// una vez descomprimido. El zip se escribe directo al disco (no se carga 1 GB en memoria).
+// No incluye columnas internas (notas, revisión de calidad, teléfono ni nombre de la base).
+// ====================================================================
+$('casos-paquete').onclick = async () => {
+  const msg = t => { $('casos-msg2').textContent = t; };
+  if (!window.showSaveFilePicker) return alert('Use Google Chrome o Microsoft Edge en un computador para generar el paquete.');
+  const hoy = ahoraBogota().slice(0, 8);
+  let archivo;
+  try { archivo = await window.showSaveFilePicker({ suggestedName: `Entrega_encuestas_CORNARE_${hoy}.zip`, types: [{ description: 'Archivo zip', accept: { 'application/zip': ['.zip'] } }] }); }
+  catch { return; }
+  const salida = await archivo.createWritable();
+  let cola = Promise.resolve(), errorZip = null;
+  const zip = new fflate.Zip((err, chunk, final) => {
+    if (err) { errorZip = err; return; }
+    cola = cola.then(() => salida.write(chunk));
+    if (final) cola = cola.then(() => salida.close());
+  });
+  const CARP = `Entrega_encuestas_CORNARE_${hoy}/`;
+  const meter = (nombre, datos, comprimir) => {
+    const f = comprimir ? new fflate.ZipDeflate(CARP + nombre, { level: 6 }) : new fflate.ZipPassThrough(CARP + nombre);
+    zip.add(f); f.push(datos, true);
+  };
+  try {
+    msg('Leyendo datos…');
+    await cargarPerfiles(); await cargarInstrumento();
+    const [casos, resp, llam] = await Promise.all([todo('enc_casos'), todo('enc_respuestas', '*', 'caso_id'), todo('enc_llamadas', '*', 'id')]);
+    llam.sort((a, b) => String(a.inicio).localeCompare(String(b.inicio)));
+    const C = Object.fromEntries(casos.map(c => [c.id, c]));
+    const LL = Object.fromEntries(llam.map(l => [l.id, l]));
+    const conPrueba = casos.some(c => String(c.id).startsWith('PRUEBA-')) && confirm('¿Incluir los casos de prueba (PRUEBA-…)? Para la entrega real responda Cancelar.');
+    const valido = id => conPrueba || !String(id).startsWith('PRUEBA-');
+    const habladas = llam.filter(l => debeTenerAudio(l) && valido(l.caso_id));
+    // 1) Grabaciones: se descargan una por una y se meten al zip sin comprimir (mp3 ya está comprimido)
+    const estado = {};   // archivo -> {bytes, ok}
+    let n = 0;
+    for (const l of habladas) {
+      n++; msg(`Grabaciones: ${n} de ${habladas.length}…`);
+      if (!l.archivo || estado[l.archivo]) continue;
+      let bytes = 0;
+      try {
+        const { data: url, error } = await sb.rpc('enc_url_grabacion', { p_archivo: l.archivo });
+        if (error) throw error;
+        const r = await fetch(url);
+        if (r.ok) { const buf = new Uint8Array(await r.arrayBuffer()); bytes = buf.length; if (bytes >= MIN_BYTES_AUDIO) meter('grabaciones/' + l.archivo, buf, false); }
+      } catch (e) { console.warn(l.archivo, e); }
+      estado[l.archivo] = { bytes, ok: bytes >= MIN_BYTES_AUDIO };
+      if (errorZip) throw errorZip;
+    }
+    const enlace = a => a && estado[a] && estado[a].ok ? 'grabaciones/' + a : '';
+    const audio = a => !a ? 'SIN GRABACIÓN' : !estado[a] ? 'SIN GRABACIÓN' : estado[a].ok ? 'OK' : (estado[a].bytes ? 'VACÍA' : 'FALTA');
+    // 2) Excel para el cliente
+    const preg = S.instrumento ? S.instrumento.preguntas.filter(p => !['nota', 'seccion'].includes(p.tipo)) : [];
+    const et = (p, v) => {
+      if (v === undefined || v === null || v === '') return '';
+      if (!p.opciones) return v;
+      const e1 = x => { const o = p.opciones.find(o => String(o.valor) === String(x)); return o ? o.etiqueta.replace(/\s*\((NO LEER|escribir)[^)]*\)/gi, '') : x; };
+      return Array.isArray(v) ? v.map(e1).join('; ') : e1(v);
+    };
+    const titulo = p => p.id === 'consentimiento' ? 'Acepta participar y grabación' : p.id + ' · ' + p.texto.slice(0, 50);
+    const filasEnc = [], filasCod = [];
+    for (const r of resp) {
+      if (!valido(r.caso_id)) continue;
+      const c = C[r.caso_id] || {}; const l = LL[r.llamada_id];
+      const otras = llam.filter(x => x.caso_id === r.caso_id && debeTenerAudio(x) && x.id !== r.llamada_id).map(x => x.archivo).filter(enlace);
+      const base = { ID: r.caso_id, municipio_base: c.municipio || '', resultado: ETQ[c.estado] || c.estado, encuesta_completa: r.completada ? 'Sí' : 'No',
+        fecha_llamada: l ? fmtFecha(l.inicio) : '', duracion_min: l && l.duracion_seg ? +(l.duracion_seg / 60).toFixed(1) : '',
+        encuestador: nombrePerfil(r.encuestador), grabacion: l ? enlace(l.archivo) : '', estado_audio: l ? audio(l.archivo) : 'SIN GRABACIÓN',
+        otras_grabaciones_del_caso: otras.map(enlace).join(' | ') };
+      const fe = { ...base }, fc = { ...base };
+      const rr = r.respuestas || {};
+      for (const p of preg) { fe[titulo(p)] = et(p, rr[p.id]); const v = rr[p.id]; fc[p.id] = Array.isArray(v) ? v.join(';') : (v ?? ''); }
+      filasEnc.push(fe); filasCod.push(fc);
+    }
+    const filasLl = habladas.map(l => ({ ID: l.caso_id, fecha: fmtFecha(l.inicio), duracion_min: l.duracion_seg ? +(l.duracion_seg / 60).toFixed(1) : '',
+      resultado: ETQ[l.resultado] || l.resultado || 'Sin cerrar', encuestador: nombrePerfil(l.encuestador), grabacion: enlace(l.archivo), estado_audio: audio(l.archivo) }));
+    const conProblema = filasLl.filter(f => f.estado_audio !== 'OK');
+    const vincular = (hoja, filas, col) => { const ks = Object.keys(filas[0] || {}); const ci = ks.indexOf(col); if (ci < 0) return;
+      filas.forEach((f, i) => { const ref = XLSX.utils.encode_cell({ r: i + 1, c: ci }); if (f[col] && hoja[ref]) hoja[ref].l = { Target: f[col], Tooltip: 'Escuchar grabación' }; }); };
+    const wb = XLSX.utils.book_new();
+    const instr = [
+      ['Entrega de encuestas telefónicas · Pacífico Consultores S.A.S. · ' + fmtFecha(new Date().toISOString())],
+      [''], ['CÓMO USAR'],
+      ['1. Descomprima (extraiga) todo el .zip antes de abrir este Excel. Si lo abre dentro del zip, los enlaces no funcionan.'],
+      ['2. No cambie de lugar ni renombre la carpeta "grabaciones": debe quedar junto a este Excel.'],
+      ['3. En la hoja "Encuestas", dé clic en la columna "grabacion" para escuchar el audio y compare con las respuestas de esa fila.'],
+      ['4. Si Excel pregunta si desea abrir el archivo, responda Sí. El audio se abre con el reproductor del computador.'],
+      [''], ['HOJAS'],
+      ['Encuestas: una fila por ID con las respuestas en texto y el enlace a su grabación.'],
+      ['Encuestas (códigos): las mismas respuestas en códigos, para análisis estadístico; ver hoja Diccionario.'],
+      ['Llamadas contestadas: todas las llamadas en que alguien contestó (incluye quienes no aceptaron), con su grabación.'],
+      ['Control: totales y verificación de que cada grabación existe y no está vacía.'],
+      [''], ['Si una encuesta se hizo en dos llamadas (se cortó y se retomó), la columna "otras_grabaciones_del_caso" trae el resto del audio.']
+    ];
+    const hI = XLSX.utils.aoa_to_sheet(instr); hI['!cols'] = [{ wch: 120 }];
+    XLSX.utils.book_append_sheet(wb, hI, 'Instrucciones');
+    const hE = XLSX.utils.json_to_sheet(filasEnc); vincular(hE, filasEnc, 'grabacion'); XLSX.utils.book_append_sheet(wb, hE, 'Encuestas');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(filasCod), 'Encuestas (códigos)');
+    const hL = XLSX.utils.json_to_sheet(filasLl); vincular(hL, filasLl, 'grabacion'); XLSX.utils.book_append_sheet(wb, hL, 'Llamadas contestadas');
+    const dic = []; for (const p of preg) (p.opciones || [{ valor: '', etiqueta: '(texto libre)' }]).forEach(o => dic.push({ pregunta: p.id, texto: p.id === 'consentimiento' ? '¿Acepta participar y que la llamada quede grabada?' : p.texto, codigo: o.valor, respuesta: o.etiqueta }));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dic), 'Diccionario');
+    const efect = filasEnc.filter(f => f.resultado === ETQ.efectiva);
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([
+      { control: 'Encuestas efectivas', valor: efect.length },
+      { control: 'Efectivas con grabación OK', valor: efect.filter(f => f.estado_audio === 'OK').length },
+      { control: 'Llamadas contestadas', valor: filasLl.length },
+      { control: 'Grabaciones incluidas en la carpeta', valor: Object.values(estado).filter(x => x.ok).length },
+      { control: 'Llamadas contestadas sin grabación válida', valor: conProblema.length },
+      ...conProblema.map(f => ({ control: f.ID + ' · ' + f.fecha, valor: f.estado_audio }))
+    ]), 'Control');
+    msg('Escribiendo el Excel…');
+    meter('Encuestas_CORNARE.xlsx', new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })), true);
+    meter('LEAME.txt', fflate.strToU8(instr.map(r => r[0]).join('\r\n')), true);
+    zip.end();
+    await cola;
+    if (errorZip) throw errorZip;
+    msg(`Paquete listo: ${filasEnc.length} encuestas, ${Object.values(estado).filter(x => x.ok).length} grabaciones. Problemas de audio: ${conProblema.length}${conProblema.length ? ' (ver hoja Control)' : ''}.`);
+  } catch (e) {
+    try { zip.terminate(); await salida.abort(); } catch { }
+    msg('No se pudo generar el paquete: ' + (e.message || e));
+  }
+};
+
+// ====================================================================
 // Equipo (supervisor)
 // ====================================================================
 async function cargarEquipo() {
