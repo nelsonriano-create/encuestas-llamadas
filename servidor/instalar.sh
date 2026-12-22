@@ -27,12 +27,17 @@ echo "    IP pública: $IP_PUBLICA"
 
 echo "==> Secretos (se conservan entre reinstalaciones)"
 mkdir -p /etc/encuestas && chmod 700 /etc/encuestas
-[ -f /etc/encuestas/secreto ] || openssl rand -hex 24 > /etc/encuestas/secreto
+# El secreto puede venir en la variable SECRETO (así queda igual al guardado en Supabase)
+if [ ! -f /etc/encuestas/secreto ]; then
+  if [ -n "${SECRETO:-}" ]; then echo "$SECRETO" > /etc/encuestas/secreto; else openssl rand -hex 24 > /etc/encuestas/secreto; fi
+  chmod 600 /etc/encuestas/secreto
+fi
 SECRETO=$(cat /etc/encuestas/secreto)
 CRED=/etc/encuestas/cuentas-sip.txt
 touch "$CRED"; chmod 600 "$CRED"
+# Clave SIP de cada cuenta = primeros 20 caracteres de sha256("secreto:encN")
 for i in $(seq 1 "$N_ENCUESTADORES"); do
-  grep -q "^enc$i " "$CRED" || echo "enc$i $(openssl rand -hex 10)" >> "$CRED"
+  grep -q "^enc$i " "$CRED" || echo "enc$i $(printf '%s' "$SECRETO:enc$i" | sha256sum | cut -c1-20)" >> "$CRED"
 done
 
 echo "==> Asterisk"
