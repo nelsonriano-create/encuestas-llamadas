@@ -169,7 +169,7 @@ function normalizarTelefono(t) {
 // ====================================================================
 async function cargarInstrumento() {
   const { data } = await sb.from('enc_instrumento').select('*').eq('activo', true).maybeSingle();
-  S.instrumento = data ? F.normalizarInstrumento({ ...data.definicion, version: data.version }) : null;
+  S.instrumento = data ? F.normalizarInstrumento(rellenarNombre({ ...data.definicion, version: data.version })) : null;
 }
 
 $('btn-siguiente').onclick = async () => {
@@ -211,6 +211,13 @@ async function cargarHistorial() {
     `<li>${fmtFecha(l.inicio)} — ${esc(ETQ[l.resultado] || l.resultado || 'sin cerrar')} ${l.duracion_seg ? '(' + fmtDur(l.duracion_seg) + ')' : ''} ${l.notas ? '· ' + esc(l.notas) : ''}</li>`).join('') || '<li>Ninguno</li>';
 }
 
+// En los textos del instrumento, {ENCUESTADOR} se reemplaza por el nombre de quien entró.
+function rellenarNombre(def) {
+  const nombre = (S.perfil && (S.perfil.nombre || S.perfil.correo)) || '________';
+  const r = t => typeof t === 'string' ? t.replace(/\{ENCUESTADOR\}/g, nombre) : t;
+  return { ...def, consentimiento: def.consentimiento && { ...def.consentimiento, texto: r(def.consentimiento.texto) },
+    preguntas: (def.preguntas || []).map(p => ({ ...p, texto: r(p.texto), ayuda: r(p.ayuda) })) };
+}
 function dibujarFormulario() {
   const cont = $('formulario');
   if (!S.instrumento) { cont.innerHTML = '<p class="error">No hay un instrumento activo. El supervisor debe cargarlo en la pestaña Instrumento.</p>'; return; }
