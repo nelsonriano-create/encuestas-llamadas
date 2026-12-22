@@ -126,10 +126,27 @@ function opcionesLlamada(cabeceras, eventos) {
     rtcOfferConstraints: { offerToReceiveAudio: true, offerToReceiveVideo: false }
   };
 }
+// JsSIP crea la conexión dentro de ua.call(), antes de que podamos escuchar 'peerconnection':
+// por eso se engancha la conexión ya creada (y, por si acaso, también el evento).
 function engancharAudio(sesion) {
-  sesion.on('peerconnection', e => {
-    e.peerconnection.addEventListener('track', ev => { $('audio-remoto').srcObject = ev.streams[0]; });
-  });
+  const audio = $('audio-remoto');
+  const poner = stream => {
+    if (!stream || audio.srcObject === stream) return;
+    const actual = audio.srcObject && audio.srcObject.getAudioTracks().map(t => t.id).join();
+    if (actual && actual === stream.getAudioTracks().map(t => t.id).join()) return;
+    audio.srcObject = stream;
+    audio.play().catch(() => { });
+  };
+  const conectar = pc => {
+    if (!pc || pc.__audioEnganchado) return;
+    pc.__audioEnganchado = true;
+    pc.addEventListener('track', ev => poner(ev.streams[0] || new MediaStream([ev.track])));
+    const pistas = pc.getReceivers().map(r => r.track).filter(t => t && t.kind === 'audio');
+    if (pistas.length) poner(new MediaStream(pistas));
+  };
+  conectar(sesion.connection);
+  sesion.on('peerconnection', e => conectar(e.peerconnection));
+  sesion.on('confirmed', () => conectar(sesion.connection));
   // No esperar a que termine toda la recolección ICE (acelera el marcado)
   sesion.on('icecandidate', e => { if (e.candidate && e.candidate.type === 'srflx') setTimeout(e.ready, 0); });
 }
