@@ -21,7 +21,7 @@
           <h1>Estudio de percepción de la imagen de CORNARE 2026</h1>
           <p>Registro de llamadas y encuestas telefónicas.</p>
         </div>
-        <p class="login-pie">Pacífico Consultores S.A.S. · Plataforma de trabajo de campo</p>
+        <p class="login-pie">Powered by Pacific Co · <a href="https://pacificco.com.co" target="_blank" rel="noopener">pacificco.com.co</a> · © 2026 Pacífico Consultores S.A.S. · Versión 2.0</p>
       </aside>
       <form id="form-login" class="login-form" novalidate>
         <span class="login-icono" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14v-3a9 9 0 0 1 18 0v3"/><path d="M21 15a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2z"/><path d="M3 15a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z"/><path d="M18 17v1a3 3 0 0 1-3 3h-3"/></svg></span>
@@ -46,7 +46,8 @@
     <header>
       <img src="logo-pacifico.png" alt="Pacífico Consultores" class="logo">
       <nav id="pestanas">
-        <button data-vista="llamar" class="activa">Llamar</button>
+        <button data-vista="tablero" class="activa">Tablero</button>
+        <button data-vista="llamar">Llamar</button>
         <button data-vista="mis-casos">Mis casos</button>
         <button data-vista="asignacion" class="sup">Asignación</button>
         <button data-vista="avance" class="sup">Avance</button>
@@ -65,7 +66,19 @@
     <div id="avisos-meta" class="avisos" hidden></div>
 
     <!-- Llamar -->
-    <main id="vista-llamar" class="vista">
+    <main id="vista-tablero" class="vista">
+      <div class="tab-cab">
+        <div><h2 id="tab-titulo">Mi desempeño</h2><p class="tab-act" id="tab-actualizado"></p></div>
+        <div class="tab-filtros">
+          <div class="seg" id="tab-rango"><button data-r="hoy">Hoy</button><button data-r="7">7 días</button><button data-r="todo" class="activo">Todo el campo</button></div>
+          <label>Desde <input type="date" id="tab-desde"></label><label>Hasta <input type="date" id="tab-hasta"></label>
+          <button id="tab-recargar" title="Actualizar">↻</button>
+        </div>
+      </div>
+      <div id="tab-contenido"></div>
+    </main>
+
+    <main id="vista-llamar" class="vista" hidden>
       <div class="col-caso">
         <div class="tarjeta" id="panel-caso">
           <div class="vacio" id="sin-caso">
@@ -260,6 +273,7 @@
         <div id="instr-preview" class="tarjeta"></div>
       </div>
     </main>
+    <footer class="pie-app">Powered by <b>Pacific Co</b> · <a href="https://pacificco.com.co" target="_blank" rel="noopener">pacificco.com.co</a> · © 2026 Pacífico Consultores S.A.S. · Versión 2.0</footer>
   </div>
 
   <dialog id="dlg-clave">
@@ -280,6 +294,11 @@
     <textarea id="cred-mensaje" rows="8" readonly></textarea>
     <div class="botones"><button type="button" class="primario" id="cred-copiar">Copiar mensaje para WhatsApp</button>
       <button type="button" id="cred-cerrar">Listo, ya la copié</button></div>
+  </dialog>
+
+  <dialog id="dlg-persona">
+    <div class="rev-cab"><h3 id="per-titulo">Encuestador</h3><button type="button" id="per-cerrar">Cerrar</button></div>
+    <div id="per-contenido"></div>
   </dialog>
 
   <dialog id="dlg-revision">
