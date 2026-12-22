@@ -111,3 +111,33 @@ create trigger enc_perfiles_relevo after update of activo on public.enc_perfiles
 update public.enc_casos k set asignado_a = null, actualizado = now()
  where k.asignado_a is not null and k.id like 'ENC-%' and public.enc_caso_abierto(k.estado, k.intentos, k.rellamar_en)
    and not exists(select 1 from public.enc_asignaciones a where a.encuestador = k.asignado_a and a.municipio = k.municipio and a.activa);
+
+-- ---------- 3. Población y porcentaje 2026 (DANE), iguales a la tabla entregada; las cuotas suman 800 ----------
+update public.enc_cuotas q set poblacion = v.p, porcentaje = v.pc, cuota = v.c
+  from (values
+('Rionegro',156303,19.02,152),
+('Marinilla',75558,9.19,74),
+('La Ceja',74386,9.05,72),
+('Carmen de Viboral',70734,8.61,69),
+('Guarne',66158,8.05,64),
+('El Santuario',40538,4.93,39),
+('Sonsón',35750,4.35,35),
+('El Retiro',27622,3.36,27),
+('San Vicente Ferrer',24984,3.04,24),
+('San Roque',24855,3.02,24),
+('La Unión',24374,2.97,24),
+('El Peñol',24121,2.93,23),
+('Abejorral',21126,2.57,21),
+('Puerto Triunfo',20322,2.47,20),
+('San Rafael',17572,2.14,17),
+('San Carlos',16961,2.06,17),
+('Cocorná',16099,1.96,16),
+('San Luis',14593,1.78,14),
+('Santo Domingo',13568,1.65,13),
+('Nariño',11059,1.35,11),
+('Granada',10502,1.28,10),
+('Guatapé',9842,1.20,10),
+('Argelia',8242,1.00,8),
+('San Francisco',6089,0.74,6),
+('Alejandría',5347,0.65,5),
+('Concepción',5136,0.62,5)) v(m,p,pc,c) where q.municipio = v.m;
