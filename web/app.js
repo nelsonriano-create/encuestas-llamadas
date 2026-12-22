@@ -12,6 +12,8 @@ const ETQ = {
   buzon: 'Buzón', rellamar: 'Rellamar', incompleta: 'Incompleta', rechazo: 'Rechazo', numero_errado: 'Número errado',
   fuera_de_muestra: 'Fuera de muestra'
 };
+// Casos de prueba (PRUEBA-…): no cuentan en avance, metas, verificación ni entrega; van aparte.
+const esPrueba = id => String(id || '').startsWith('PRUEBA-');
 const fmtFecha = t => t ? new Date(t).toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'short', timeStyle: 'short' }) : '';
 const fmtDur = s => s == null ? '' : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
@@ -544,11 +546,22 @@ async function todo(tabla, columnas = '*', orden = 'id') {
 // Avance (supervisor)
 // ====================================================================
 async function cargarAvance() {
-  const [{ data: av }, casos, ll] = await Promise.all([
-    sb.from('enc_avance').select('*'),
-    todo('enc_casos', 'estado'),
-    todo('enc_llamadas', 'duracion_seg,contestada')
+  await cargarPerfiles();
+  let [casos, ll] = await Promise.all([
+    todo('enc_casos', 'id,estado'),
+    todo('enc_llamadas', 'id,encuestador,caso_id,inicio,resultado,duracion_seg,contestada')
   ]);
+  casos = casos.filter(c => !esPrueba(c.id)); ll = ll.filter(l => !esPrueba(l.caso_id));
+  const hoyB = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+  const diaB = t => new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+  const porEnc = {};
+  for (const l of ll) {
+    const a = porEnc[l.encuestador] = porEnc[l.encuestador] || { nombre: nombrePerfil(l.encuestador), llamadas: 0, contestadas: 0, efectivas: 0, llamadas_hoy: 0, efectivas_hoy: 0, segundos_hablados: 0 };
+    const hoy = diaB(l.inicio) === hoyB, ef = l.resultado === 'efectiva';
+    a.llamadas++; if (l.contestada) a.contestadas++; if (ef) a.efectivas++; if (hoy) a.llamadas_hoy++; if (hoy && ef) a.efectivas_hoy++;
+    a.segundos_hablados += l.duracion_seg || 0;
+  }
+  const av = Object.values(porEnc);
   const meta = C.META_EFECTIVAS || 800;
   const cuenta = {}; casos.forEach(c => cuenta[c.estado] = (cuenta[c.estado] || 0) + 1);
   const efectivas = cuenta.efectiva || 0;
@@ -718,9 +731,12 @@ $('casos-exportar').onclick = async () => {
   $('casos-msg2').textContent = 'Preparando Excel…';
   try {
     await cargarPerfiles(); await cargarInstrumento();
-    const [casos, resp, llam] = await Promise.all([todo('enc_casos'), todo('enc_respuestas', '*', 'caso_id'), todo('enc_llamadas', '*', 'id')]);
+    const [casosT, respT, llamT] = await Promise.all([todo('enc_casos'), todo('enc_respuestas', '*', 'caso_id'), todo('enc_llamadas', '*', 'id')]);
     // Paginación por id (único) para no saltar ni repetir filas; luego se ordena por hora
-    llam.sort((a, b) => String(a.inicio).localeCompare(String(b.inicio)));
+    llamT.sort((a, b) => String(a.inicio).localeCompare(String(b.inicio)));
+    // Los casos PRUEBA-… van solo en la hoja "Pruebas"
+    const casos = casosT.filter(c => !esPrueba(c.id)), resp = respT.filter(r => !esPrueba(r.caso_id));
+    const llam = llamT.filter(l => !esPrueba(l.caso_id)), llamPrueba = llamT.filter(l => esPrueba(l.caso_id));
     let RV = {};
     try { RV = Object.fromEntries((await todo('enc_revisiones', '*', 'llamada_id')).map(r => [r.llamada_id, r])); } catch { }
     let M = null, avisoM = '';
@@ -803,6 +819,10 @@ $('casos-exportar').onclick = async () => {
     if (ciL >= 0) hojaLlam.forEach((f, i) => { const ref = XLSX.utils.encode_cell({ r: i + 1, c: ciL }); if (f.enlace_drive && hL[ref]) hL[ref].l = { Target: f.enlace_drive }; });
     XLSX.utils.book_append_sheet(wb, hL, 'Llamadas');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dic), 'Diccionario');
+    if (llamPrueba.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(llamPrueba.map(l => ({
+      llamada_id: l.id, caso: l.caso_id, encuestador: nombrePerfil(l.encuestador), inicio: fmtFecha(l.inicio), duracion_seg: l.duracion_seg,
+      resultado: l.resultado, grabacion: l.archivo, ...verificarGrabacion(M, l.archivo, debeTenerAudio(l), l.duracion_seg),
+      nota: 'Prueba del piloto: no cuenta' }))), 'Pruebas');
     XLSX.writeFile(wb, `encuestas_${ahoraBogota()}.xlsx`);
     $('casos-msg2').textContent = `Exportados ${casos.length} casos y ${llam.length} llamadas. Efectivas: ${efectivas.length}, contestadas: ${habladas.length}, con problema de grabación: ${M ? problemas.length : '?'}.` + avisoM;
   } catch (e) { $('casos-msg2').textContent = 'Error: ' + e.message; }
