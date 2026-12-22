@@ -55,10 +55,23 @@ async function iniciar() {
 }
 function mostrarLogin() { $('app').hidden = true; $('vista-login').hidden = false; }
 
+// "Recordar usuario" guarda solo el correo en este navegador, nunca la contraseña.
+if (localStorage.getItem('usuario_recordado')) { $('login-correo').value = localStorage.getItem('usuario_recordado'); $('login-recordar').checked = true; }
+$('login-ver').onclick = () => {
+  const i = $('login-clave'), ver = i.type === 'password';
+  i.type = ver ? 'text' : 'password';
+  $('login-ver').setAttribute('aria-label', ver ? 'Ocultar contraseña' : 'Mostrar contraseña');
+};
 $('form-login').onsubmit = async ev => {
   ev.preventDefault(); $('login-error').textContent = '';
-  const { error } = await sb.auth.signInWithPassword({ email: $('login-correo').value.trim(), password: $('login-clave').value });
-  if (error) { $('login-error').textContent = 'Correo o contraseña incorrectos.'; return; }
+  const correo = $('login-correo').value.trim();
+  if (!correo || !$('login-clave').value) { $('login-error').textContent = 'Escriba su correo y su contraseña.'; return; }
+  $('form-login').querySelector('.login-boton').disabled = true;
+  const { error } = await sb.auth.signInWithPassword({ email: correo, password: $('login-clave').value });
+  $('form-login').querySelector('.login-boton').disabled = false;
+  if (error) { $('login-error').textContent = /banned/i.test(error.message) ? 'Su usuario está desactivado. Hable con el supervisor.' : 'Correo o contraseña incorrectos.'; return; }
+  if ($('login-recordar').checked) localStorage.setItem('usuario_recordado', correo); else localStorage.removeItem('usuario_recordado');
+  $('login-clave').value = ''; $('login-clave').type = 'password';
   iniciar();
 };
 // Cambiar contraseña (usuario con sesión iniciada)

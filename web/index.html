@@ -13,13 +13,32 @@
 <body>
   <!-- ============ LOGIN ============ -->
   <section id="vista-login" class="login" hidden>
-    <form id="form-login" class="tarjeta">
-      <h1>Encuestas telefónicas</h1>
-      <label>Correo <input type="email" id="login-correo" required autocomplete="username"></label>
-      <label>Contraseña <input type="password" id="login-clave" required autocomplete="current-password"></label>
-      <button type="submit" class="primario">Entrar</button>
-      <p id="login-error" class="error"></p>
-    </form>
+    <div class="login-caja">
+      <aside class="login-marca">
+        <img src="logo-pacifico-claro.png" alt="Pacífico Consultores" class="login-logo">
+        <div class="login-texto">
+          <p class="login-kicker">INVESTIGACIÓN DE MERCADOS</p>
+          <h1>Estudio de percepción de la imagen de CORNARE 2026</h1>
+          <p>Registro de llamadas y encuestas telefónicas.</p>
+        </div>
+        <p class="login-pie">Pacífico Consultores S.A.S. · Plataforma de trabajo de campo</p>
+      </aside>
+      <form id="form-login" class="login-form" novalidate>
+        <span class="login-icono" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14v-3a9 9 0 0 1 18 0v3"/><path d="M21 15a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2z"/><path d="M3 15a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z"/><path d="M18 17v1a3 3 0 0 1-3 3h-3"/></svg></span>
+        <h2>Iniciar sesión</h2>
+        <p class="login-sub">Accede al registro de llamadas con tus credenciales.</p>
+        <label for="login-correo">Usuario</label>
+        <input type="email" id="login-correo" required autocomplete="username" placeholder="Tu correo">
+        <label for="login-clave">Contraseña</label>
+        <div class="login-clave">
+          <input type="password" id="login-clave" required autocomplete="current-password" placeholder="Tu contraseña">
+          <button type="button" id="login-ver" aria-label="Mostrar contraseña" title="Mostrar contraseña"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+        </div>
+        <label class="login-recordar"><input type="checkbox" id="login-recordar"> Recordar usuario</label>
+        <button type="submit" class="login-boton">Ingresar <span aria-hidden="true">→</span></button>
+        <p id="login-error" class="error"></p>
+      </form>
+    </div>
   </section>
 
   <!-- ============ APP ============ -->
