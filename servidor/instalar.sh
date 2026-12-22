@@ -15,7 +15,7 @@ set -a; source ./config.env; set +a
 : "${DOMINIO:?}" "${SUPABASE_URL:?}" "${SUPABASE_ANON_KEY:?}"
 # Sin datos de Liwa todavía: se instala igual (funcionan las pruebas de eco y grabación); luego se reinstala.
 LIWA_HOST=${LIWA_HOST:-127.0.0.2}; LIWA_DID=${LIWA_DID:-6010000000}
-LIWA_PUERTO=${LIWA_PUERTO:-5060}; N_ENCUESTADORES=${N_ENCUESTADORES:-6}; PREFIJO=${PREFIJO:-}
+LIWA_PUERTO=${LIWA_PUERTO:-5060}; CODEC=${CODEC:-alaw}; N_ENCUESTADORES=${N_ENCUESTADORES:-6}; PREFIJO=${PREFIJO:-}
 
 echo "==> Paquetes"
 export DEBIAN_FRONTEND=noninteractive
@@ -41,11 +41,12 @@ for i in $(seq 1 "$N_ENCUESTADORES"); do
 done
 
 echo "==> Asterisk"
+CLAVE_SED=$(printf '%s' "${LIWA_CLAVE:-}" | sed -e 's/[\\&|]/\\&/g')
 reemplazar() {
   sed -e "s|__IP_PUBLICA__|$IP_PUBLICA|g" -e "s|__LIWA_HOST__|$LIWA_HOST|g" \
       -e "s|__LIWA_PUERTO__|$LIWA_PUERTO|g" -e "s|__LIWA_DID__|$LIWA_DID|g" \
       -e "s|__PREFIJO__|$PREFIJO|g" -e "s|__LIWA_USUARIO__|${LIWA_USUARIO:-}|g" \
-      -e "s|__LIWA_CLAVE__|${LIWA_CLAVE:-}|g" "$1"
+      -e "s|__LIWA_CLAVE__|$CLAVE_SED|g" -e "s|__CODEC__|$CODEC|g" "$1"
 }
 [ -d /etc/asterisk.original ] || cp -a /etc/asterisk /etc/asterisk.original
 for f in pjsip.conf extensions.conf http.conf rtp.conf logger.conf; do
