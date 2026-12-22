@@ -46,7 +46,8 @@ header .logo { height:38px; display:block; }
 .pregunta.falta { border-color:var(--rojo); background:#fef2f2; }
 .pregunta[data-id=consentimiento] { background:#eff6ff; border-color:#bfdbfe; }
 .enunciado { font-weight:600; margin-bottom:.4em; white-space:pre-line; }
-.ayuda { font-size:.85em; color:#6b7280; margin-bottom:.4em; font-style:italic; }
+.ayuda { font-size:.82em; color:#92400e; background:#fef3c7; border-left:3px solid #f59e0b; padding:.2em .5em; margin-bottom:.4em; border-radius:3px; }
+.instr { color:#92400e; font-size:.8em; text-transform:uppercase; }
 .opciones { display:flex; flex-wrap:wrap; gap:.3em .8em; }
 .opciones.muchas { flex-direction:column; }
 .opciones label { display:flex; align-items:center; gap:.4em; margin:0; padding:.25em .5em; border-radius:6px; cursor:pointer; }
@@ -55,7 +56,8 @@ header .logo { height:38px; display:block; }
 .pregunta textarea, .pregunta input[type=number], .pregunta input[type=date] { width:100%; max-width:420px; }
 .pregunta button.limpiar { font-size:.75em; padding:.1em .5em; margin-top:.3em; color:#6b7280; }
 .tipo-seccion h3 { margin:.6em 0 0; color:var(--azul); border-bottom:2px solid var(--azul); }
-.tipo-nota .enunciado { font-weight:normal; font-style:italic; }
+.tipo-nota .enunciado { font-weight:600; }
+.instruccion .enunciado { font-weight:normal; color:#92400e; background:#fef3c7; border-left:3px solid #f59e0b; padding:.3em .6em; border-radius:3px; }
 .ancho { max-width:1300px; margin:0 auto; }
 .tabla { width:100%; border-collapse:collapse; font-size:.9em; }
 .tabla th, .tabla td { border-bottom:1px solid var(--borde); padding:.35em .5em; text-align:left; }

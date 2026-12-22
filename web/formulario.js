@@ -101,21 +101,26 @@ export function limpiar(def, resp) {
 // ---------- Dibujo ----------
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// Lo que va entre paréntesis con NO LEER / escribir es instrucción: se muestra aparte, en gris.
+const etiquetaOpcion = t => esc(t).replace(/\s*\(((?:NO LEER|escribir)[^)]*)\)/gi, ' <small class="instr">$1</small>');
+
 export function dibujar(contenedor, def, resp, alCambiar) {
   contenedor.innerHTML = '';
   let n = 0;
+  // Si los textos ya traen su número ("7. ¿…", "1A. ¿…"), no se agrega otro.
+  const numerosPropios = def.preguntas.some(p => /^\d+[A-Z]?\.\s/.test(p.texto || ''));
   for (const p of def.preguntas) {
     const div = document.createElement('div');
-    div.className = 'pregunta tipo-' + p.tipo;
+    div.className = 'pregunta tipo-' + p.tipo + (p.instruccion ? ' instruccion' : '');
     div.dataset.id = p.id;
-    const num = ['nota', 'seccion'].includes(p.tipo) ? '' : `<span class="num">${p.id === 'consentimiento' ? '★' : ++n + '.'}</span> `;
+    const num = ['nota', 'seccion'].includes(p.tipo) || (numerosPropios && p.id !== 'consentimiento') ? '' : `<span class="num">${p.id === 'consentimiento' ? '★' : ++n + '.'}</span> `;
     let html = p.tipo === 'seccion' ? `<h3>${esc(p.texto)}</h3>` : `<div class="enunciado">${num}${esc(p.texto)}${p.requerida === false ? ' <em>(opcional)</em>' : ''}</div>`;
-    if (p.ayuda) html += `<div class="ayuda">${esc(p.ayuda)}</div>`;
+    if (p.ayuda) html += `<div class="ayuda">▸ ${esc(p.ayuda)}</div>`;
     const nombre = 'q_' + p.id;
     if (p.tipo === 'unica' || p.tipo === 'multiple') {
       const tipoInput = p.tipo === 'unica' ? 'radio' : 'checkbox';
       html += `<div class="opciones ${p.opciones.length > 6 ? 'muchas' : ''}">` + p.opciones.map(o =>
-        `<label><input type="${tipoInput}" name="${nombre}" value="${esc(o.valor)}"> <span>${esc(o.etiqueta)}</span></label>`).join('') + '</div>';
+        `<label><input type="${tipoInput}" name="${nombre}" value="${esc(o.valor)}"> <span>${etiquetaOpcion(o.etiqueta)}</span></label>`).join('') + '</div>';
       if (p.tipo === 'unica') html += `<button type="button" class="limpiar" title="Borrar respuesta">borrar</button>`;
     } else if (p.tipo === 'texto') {
       html += `<textarea name="${nombre}" rows="2"></textarea>`;

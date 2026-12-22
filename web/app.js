@@ -211,10 +211,12 @@ async function cargarHistorial() {
     `<li>${fmtFecha(l.inicio)} — ${esc(ETQ[l.resultado] || l.resultado || 'sin cerrar')} ${l.duracion_seg ? '(' + fmtDur(l.duracion_seg) + ')' : ''} ${l.notas ? '· ' + esc(l.notas) : ''}</li>`).join('') || '<li>Ninguno</li>';
 }
 
-// En los textos del instrumento, {ENCUESTADOR} se reemplaza por el nombre de quien entró.
+// En los textos del instrumento, {ENCUESTADOR} se reemplaza por el nombre de quien entró y {SALUDO} por Buenos días/tardes/noches (hora de Bogotá).
 function rellenarNombre(def) {
   const nombre = (S.perfil && (S.perfil.nombre || S.perfil.correo)) || '________';
-  const r = t => typeof t === 'string' ? t.replace(/\{ENCUESTADOR\}/g, nombre) : t;
+  const h = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Bogota', hour: 'numeric', hourCycle: 'h23' }));
+  const saludo = h < 12 ? 'Buenos días' : h < 18 ? 'Buenas tardes' : 'Buenas noches';
+  const r = t => typeof t === 'string' ? t.replace(/\{ENCUESTADOR\}/g, nombre).replace(/\{SALUDO\}/g, saludo) : t;
   return { ...def, consentimiento: def.consentimiento && { ...def.consentimiento, texto: r(def.consentimiento.texto) },
     preguntas: (def.preguntas || []).map(p => ({ ...p, texto: r(p.texto), ayuda: r(p.ayuda) })) };
 }
