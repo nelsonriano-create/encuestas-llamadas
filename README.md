@@ -102,7 +102,10 @@ Se hace por SSH desde PowerShell y no desde la consola web de Vultr, porque así
 
 1. Abra PowerShell y escriba `ssh -L 53682:127.0.0.1:53682 root@45.77.94.145`. Responda `yes` y pegue la contraseña de root que muestra el panel de Vultr (clic derecho pega; no se ve mientras escribe).
 2. Cuando nadie esté en llamada, actualice: `curl -fsSL https://raw.githubusercontent.com/nelsonriano-create/encuestas-llamadas/main/servidor/arrancar.sh | bash` (termina en LISTO).
-3. Ejecute `rclone config create drive drive scope=drive.file`. Aparece un enlace `http://127.0.0.1:53682/auth?state=…`.
+3. Necesita un cliente OAuth propio (el compartido de rclone se retira en 2026 y responde `rate_limit_exceeded`). En console.cloud.google.com cree un proyecto, habilite **Google Drive API** y configure la pantalla de consentimiento: tipo Externo, permiso `https://www.googleapis.com/auth/drive.file`, página principal `https://encuestas.pacificco.com.co`, política de privacidad `https://encuestas.pacificco.com.co/privacidad.html`, dominio autorizado `pacificco.com.co`. Después **publíquela** (en modo de prueba la autorización vence a los 7 días) y cree un cliente de tipo **App de escritorio**.
+   Luego, en el servidor, ejecute esta línea. Le pide el ID y el secreto, y no deja el secreto en el historial:
+   `rclone config delete drive 2>/dev/null; read -p "Client ID: " CID; read -s -p "Client secret: " CS; echo; rclone config create drive drive client_id "$CID" client_secret "$CS" scope=drive.file; unset CID CS`
+   Aparece un enlace `http://127.0.0.1:53682/auth?state=…`.
 4. Copie ese enlace (selecciónelo y clic derecho) y ábralo en el navegador del mismo computador. Entre con la cuenta de Google y pulse Permitir. El navegador dice *Success*, y PowerShell termina mostrando la configuración de `[drive]`.
 5. Ejecute `/usr/local/bin/encuestas-manifiesto && rclone lsf drive:grabaciones-encuestas`. Debe listar los .mp3. En Drive aparece la carpeta privada **grabaciones-encuestas**.
 6. Escriba `exit`.
