@@ -648,14 +648,17 @@ async function cargarManifiesto() {
 }
 const KBPS_GRAB = 24;           // mp3 mono 24 kbps (post-grabacion.sh)
 const MIN_BYTES_AUDIO = 10000;  // menos de ~3 s de audio = vacía
-function verificarGrabacion(M, archivo, efectiva, duracionLlamada) {
+const HABLADA = ['efectiva', 'rechazo', 'incompleta', 'rellamar', 'fuera_de_muestra'];
+const debeTenerAudio = l => !!l && (!!l.contestada || HABLADA.includes(l.resultado));
+// requerida = la llamada fue contestada (o su resultado implica que alguien habló): debe tener audio.
+function verificarGrabacion(M, archivo, requerida, duracionLlamada) {
   if (!M) return { verificacion: 'SIN VERIFICAR' };
   const a = archivo && M.archivos[archivo];
   const seg = a ? Math.round(a.b * 8 / (KBPS_GRAB * 1000)) : '';
   const enlace = a && a.d ? `https://drive.google.com/file/d/${a.d}/view` : '';
   let v = 'OK';
-  if (!archivo || !a) v = efectiva ? 'FALTA' : 'SIN AUDIO';
-  else if (a.b < MIN_BYTES_AUDIO) v = efectiva ? 'VACÍA' : 'SIN AUDIO';
+  if (!archivo || !a) v = requerida ? 'FALTA' : 'SIN AUDIO';
+  else if (a.b < MIN_BYTES_AUDIO) v = requerida ? 'VACÍA' : 'SIN AUDIO';
   else if (duracionLlamada > 30 && Math.abs(seg - duracionLlamada) > Math.max(20, duracionLlamada * 0.3)) v = 'REVISAR DURACIÓN';
   else if (M.drive && !enlace) v = 'OK (aún no está en Drive)';
   return { verificacion: v, bytes_audio: a ? a.b : '', duracion_audio_seg: seg, enlace_drive: enlace };
@@ -681,7 +684,7 @@ $('casos-exportar').onclick = async () => {
         ...(() => { const l = (r.llamada_id && LL[r.llamada_id]) || ultima[c.id]; return {
           llamada_id: l ? l.id : '', fecha_llamada: l ? fmtFecha(l.inicio) : '', duracion_seg: l ? l.duracion_seg : '',
           grabacion: l ? l.archivo : '',
-          ...verificarGrabacion(M, l && l.archivo, c.estado === 'efectiva', l && l.duracion_seg) }; })(),
+          ...verificarGrabacion(M, l && l.archivo, debeTenerAudio(l) || c.estado === 'efectiva', l && l.duracion_seg) }; })(),
         version_instrumento: r.instrumento_version || '', completada: r.completada ? 'sí' : ''
       };
       for (const [k, v] of Object.entries(c.datos || {})) fila['base_' + k] = v;
@@ -692,10 +695,11 @@ $('casos-exportar').onclick = async () => {
       llamada_id: l.id, caso: l.caso_id, encuestador: nombrePerfil(l.encuestador), telefono: l.telefono,
       inicio: fmtFecha(l.inicio), contestada: fmtFecha(l.contestada), fin: fmtFecha(l.fin), duracion_seg: l.duracion_seg,
       resultado: l.resultado, causa: l.causa, notas: l.notas, grabacion: l.archivo,
-      ...verificarGrabacion(M, l.archivo, l.resultado === 'efectiva', l.duracion_seg)
+      ...verificarGrabacion(M, l.archivo, debeTenerAudio(l), l.duracion_seg)
     }));
     const efectivas = hojaCasos.filter(f => f.estado === 'efectiva');
-    const problemas = efectivas.filter(f => !String(f.verificacion).startsWith('OK'));
+    const habladas = hojaLlam.filter((f, i) => debeTenerAudio(llam[i]));
+    const problemas = habladas.filter(f => !String(f.verificacion).startsWith('OK'));
     const dic = [];
     for (const p of preg) {
       if (p.opciones) p.opciones.forEach(o => dic.push({ pregunta: p.id, texto: p.texto, valor: o.valor, etiqueta: o.etiqueta }));
@@ -709,16 +713,21 @@ $('casos-exportar').onclick = async () => {
     XLSX.utils.book_append_sheet(wb, hC, 'Casos y respuestas');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([
       { dato: 'Encuestas efectivas', valor: efectivas.length },
-      { dato: 'Con grabación OK', valor: efectivas.filter(f => String(f.verificacion).startsWith('OK')).length },
-      { dato: 'Con problema (ver abajo)', valor: problemas.length },
+      { dato: 'Efectivas con grabación OK', valor: efectivas.filter(f => String(f.verificacion).startsWith('OK')).length },
+      { dato: 'Llamadas contestadas (todas: efectivas, rechazos, incompletas…)', valor: habladas.length },
+      { dato: 'Contestadas con grabación OK', valor: habladas.length - problemas.length },
+      { dato: 'Contestadas con problema (ver abajo)', valor: problemas.length },
       { dato: 'Lista de grabaciones del servidor', valor: M ? M.generado : 'no disponible' },
       { dato: 'Copia en Google Drive', valor: M ? (M.drive ? 'sí' : 'no configurada') : '' },
-      ...problemas.map(f => ({ dato: f.id, valor: f.verificacion + (f.grabacion ? ' · ' + f.grabacion : '') }))
+      ...problemas.map(f => ({ dato: f.caso, valor: `${f.verificacion} · ${ETQ[f.resultado] || f.resultado || 'sin cerrar'} · ${f.inicio}${f.grabacion ? ' · ' + f.grabacion : ''}` }))
     ]), 'Verificación');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hojaLlam), 'Llamadas');
+    const hL = XLSX.utils.json_to_sheet(hojaLlam);
+    const colsL = Object.keys(hojaLlam[0] || {}), ciL = colsL.indexOf('enlace_drive');
+    if (ciL >= 0) hojaLlam.forEach((f, i) => { const ref = XLSX.utils.encode_cell({ r: i + 1, c: ciL }); if (f.enlace_drive && hL[ref]) hL[ref].l = { Target: f.enlace_drive }; });
+    XLSX.utils.book_append_sheet(wb, hL, 'Llamadas');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dic), 'Diccionario');
     XLSX.writeFile(wb, `encuestas_${ahoraBogota()}.xlsx`);
-    $('casos-msg2').textContent = `Exportados ${casos.length} casos y ${llam.length} llamadas. Efectivas: ${efectivas.length}, con problema de grabación: ${M ? problemas.length : '?'}.` + avisoM;
+    $('casos-msg2').textContent = `Exportados ${casos.length} casos y ${llam.length} llamadas. Efectivas: ${efectivas.length}, contestadas: ${habladas.length}, con problema de grabación: ${M ? problemas.length : '?'}.` + avisoM;
   } catch (e) { $('casos-msg2').textContent = 'Error: ' + e.message; }
 };
 
