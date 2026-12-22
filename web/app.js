@@ -273,7 +273,7 @@ $('btn-llamar').onclick = async () => {
         S.llamada.contestada = true; guardarBorrador();
         $('llamada-estado').textContent = 'En llamada (grabando)'; $('llamada-estado').classList.add('en-llamada');
         iniciarCronometro();
-        sb.rpc('enc_evento_llamada', { p_id: id, p_evento: 'contestada' });
+        S.eventos = enviarEvento({ p_id: id, p_evento: 'contestada' });
       },
       ended: e => finLlamada(id, e.cause),
       failed: e => finLlamada(id, e.cause)
@@ -298,7 +298,16 @@ function finLlamada(id, causa) {
   $('llamada-estado').textContent = 'Llamada terminada' + (causa && causa !== 'Terminated' && causa !== 'Canceled' ? ` (${causa})` : '') + '. Cierre el intento.';
   if (!$('cierre-resultado').value && sugerido && !S.llamada?.contestada) $('cierre-resultado').value = sugerido;
   $('cierre-resultado').dispatchEvent(new Event('change'));
-  sb.rpc('enc_evento_llamada', { p_id: id, p_evento: 'fin', p_causa: causa || null });
+  S.eventos = Promise.resolve(S.eventos).then(() => enviarEvento({ p_id: id, p_evento: 'fin', p_causa: causa || null }));
+}
+// Las llamadas rpc de supabase-js no se envían hasta que se esperan (await/then).
+async function enviarEvento(args) {
+  for (let i = 0; i < 3; i++) {
+    const { error } = await sb.rpc('enc_evento_llamada', args);
+    if (!error) return;
+    console.warn('evento llamada', args.p_evento, error.message);
+    await new Promise(r => setTimeout(r, 1000 * (i + 1)));
+  }
 }
 function iniciarCronometro() {
   const t0 = Date.now();
@@ -333,6 +342,7 @@ $('btn-cerrar').onclick = async () => {
   }
   if (completa && resultado !== 'efectiva' && !confirm('El formulario está completo pero el resultado no es “Efectiva”. ¿Continuar?')) return;
   const rell = $('cierre-rellamar').value;
+  await S.eventos;
   const resp = S.instrumento ? F.limpiar(S.instrumento, S.resp) : S.resp;
   const { error } = await sb.rpc('enc_cerrar_llamada', {
     p_id: S.llamada.id, p_resultado: resultado, p_notas: $('cierre-notas').value || null,
