@@ -226,3 +226,6 @@ dialog#dlg-persona { width:min(1100px,96vw); max-height:92vh; overflow:auto; bac
 .pqr { display:block; margin-top:.4rem; }
 .pqr small { color:#5b6b7b; font-weight:400; }
 .rev-comentario { background:#fff4e5; border-left:4px solid #f0965a; padding:.5rem .8rem; border-radius:6px; margin:.5rem 0; }
+
+.login-isologo { width:min(230px,80%); height:auto; display:block; margin:0 0 1.1rem; }
+header .logo-app { height:42px; }
