@@ -183,7 +183,9 @@ $('btn-siguiente').onclick = async () => {
 
 async function abrirCaso(caso, respuestasPrevias) {
   if (S.caso && S.caso.id !== caso.id && S.llamadaAbierta) { alert('Primero cierre el intento del caso ' + S.caso.id); return; }
-  if (!S.instrumento) await cargarInstrumento();
+  // Caso nuevo y sin llamada abierta: trae siempre el cuestionario vigente (y el saludo según la hora).
+  if (!S.instrumento || (!S.llamadaAbierta && S.caso?.id !== caso.id)) await cargarInstrumento();
+  if (!S.llamadaAbierta) revisarVersionApp();
   S.caso = caso;
   if (respuestasPrevias) S.resp = respuestasPrevias;
   else {
@@ -205,6 +207,28 @@ async function abrirCaso(caso, respuestasPrevias) {
   cargarHistorial();
   guardarBorrador();
   document.querySelector('#pestanas [data-vista="llamar"]').click();
+}
+
+// Avisa (sin recargar sola) si se publicó una versión nueva de la app desde que se abrió la página.
+let VERSION_APP;
+async function firmaApp() {
+  try {
+    const r = await fetch('app.js', { method: 'HEAD', cache: 'no-store' });
+    return r.headers.get('etag') || r.headers.get('last-modified');
+  } catch { return null; }
+}
+firmaApp().then(v => { VERSION_APP = v; });
+async function revisarVersionApp() {
+  const v = await firmaApp();
+  if (!v || !VERSION_APP || v === VERSION_APP || document.getElementById('aviso-version')) return;
+  const d = document.createElement('div');
+  d.id = 'aviso-version';
+  d.innerHTML = 'Hay una versión nueva de la app. <button>Recargar ahora</button>';
+  d.querySelector('button').onclick = () => {
+    if (S.llamadaAbierta || S.sesion) return alert('Termine y cierre el intento antes de recargar.');
+    location.reload();
+  };
+  document.body.prepend(d);
 }
 
 async function cargarHistorial() {

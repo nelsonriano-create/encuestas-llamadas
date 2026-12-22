@@ -115,3 +115,6 @@ dialog#dlg-revision::backdrop { background:rgba(15,23,42,.45); }
 .rev-respuestas .rev-vacia { color:#b91c1c; font-weight:600; }
 .rev-calidad { border:1px solid var(--borde); border-radius:8px; margin-top:1em; display:flex; flex-wrap:wrap; gap:.6em 1.2em; align-items:center; }
 .rev-calidad textarea { width:100%; }
+
+#aviso-version { position:sticky; top:0; z-index:50; background:#fef3c7; color:#92400e; padding:.5rem 1rem; text-align:center; font-weight:600; }
+#aviso-version button { margin-left:.5rem; }
