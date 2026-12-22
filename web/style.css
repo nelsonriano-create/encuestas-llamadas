@@ -17,8 +17,7 @@ label > input:not([type=radio]):not([type=checkbox]), label > select, label > te
 .login { display:flex; justify-content:center; align-items:center; min-height:100vh; padding:1.5rem; box-sizing:border-box; background:#eef2f6; }
 .login-caja { display:grid; grid-template-columns:1fr 1fr; width:min(820px,100%); min-height:540px; background:#fff; border-radius:16px; overflow:hidden; box-shadow:0 12px 40px rgba(11,40,70,.16); }
 .login-marca { position:relative; overflow:hidden; color:#fff; padding:2.2rem 2.2rem 1.6rem; display:flex; flex-direction:column;
-  background: radial-gradient(circle at 100% 110%, transparent 0 34%, rgba(255,255,255,.07) 34.3% 46%, transparent 46.3%),
-              radial-gradient(circle at 100% 110%, transparent 0 55%, rgba(255,255,255,.05) 55.3% 64%, transparent 64.3%),
+  background: url(flujos.svg) center / cover no-repeat,
               linear-gradient(160deg, #071d33 0%, #0b2c4d 55%, #165578 100%); }
 .login-logo { width:min(210px,70%); height:auto; }
 .login-texto { margin-top:auto; margin-bottom:auto; padding-top:2rem; }
