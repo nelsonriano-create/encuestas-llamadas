@@ -327,7 +327,7 @@ $('btn-llamar').onclick = async () => {
   if (error) return alert('No se pudo registrar la llamada: ' + error.message);
   S.llamada = { id, archivo: base + '.mp3', contestada: false };
   S.llamadaAbierta = true; guardarBorrador();
-  $('panel-cierre').hidden = false; $('cierre-resultado').value = ''; $('cierre-notas').value = ''; $('cierre-error').textContent = '';
+  $('panel-cierre').hidden = false; $('cierre-resultado').value = ''; $('cierre-notas').value = ''; $('cierre-comentario').value = ''; $('cierre-error').textContent = '';
   setBotones(true);
   $('llamada-estado').textContent = 'Marcando ' + numero + '…';
   const s = S.ua.call(`sip:${numero}@${C.SIP_DOMINIO}`, opcionesLlamada(
@@ -417,6 +417,12 @@ $('btn-cerrar').onclick = async () => {
     p_version: S.instrumento ? S.instrumento.version : null
   });
   if (error) { $('cierre-error').textContent = error.message; return; }
+  const comentario = $('cierre-comentario').value.trim();
+  if (comentario) {
+    const c = await sb.rpc('enc_guardar_comentario', { p_id: S.llamada.id, p_texto: comentario });
+    if (c.error) alert('El intento quedó cerrado, pero no se guardó el comentario: ' + c.error.message);
+  }
+  $('cierre-comentario').value = '';
   S.llamadaAbierta = false; S.llamada = null;
   // Si el caso puede volver a llamarse, se conservan las respuestas parciales en el servidor
   borrarBorrador();
@@ -462,8 +468,8 @@ async function cargarMisCasos() {
   const activos = new Set(S.misAsig.filter(a => a.activa).map(a => a.municipio));
   $('tabla-mis-casos').innerHTML = '<tr><th class="num">N°</th><th>ID</th><th>Nombre</th><th>Municipio</th><th>Teléfono</th><th>Estado</th><th>Intentos</th><th>Rellamar</th><th></th></tr>' +
     data.map((c, i) => `<tr class="fila-${grupoEstado(c.estado, c.rellamar_en)}${activos.has(c.municipio) ? '' : ' fila-cerrado'}"><td class="num">${i + 1}</td><td><b>${esc(c.id)}</b></td><td>${esc(c.nombre)}</td><td>${esc(c.municipio)}</td><td>${esc(c.telefono)}</td>
-      <td><span class="estado e-${c.estado}">${ETQ[c.estado] || c.estado}</span></td>
-      <td>${c.intentos}</td><td>${fmtFecha(c.rellamar_en)}</td><td>${c.estado !== 'efectiva' && activos.has(c.municipio) ? `<button data-abrir="${esc(c.id)}">Abrir</button>` : ''}</td></tr>`).join('');
+      <td><span class="estado e-${c.estado}">${(c.estado === 'efectiva' ? 'Completa' : ETQ[c.estado] || c.estado)}</span></td>
+      <td>${c.intentos}</td><td>${fmtFecha(c.rellamar_en)}</td><td>${c.estado === 'efectiva' ? '<span class="completa">✔ Completa</span>' : activos.has(c.municipio) ? `<button data-abrir="${esc(c.id)}">Abrir</button>` : ''}</td></tr>`).join('');
   $('tabla-mis-casos').onclick = ev => {
     const id = ev.target.dataset.abrir; if (!id) return;
     abrirCaso(data.find(c => c.id === id));
@@ -676,6 +682,7 @@ async function abrirRevision(llamadaId) {
   if (error) return alert(error.message);
   $('rev-titulo').textContent = `${l.caso_id} · ${nombrePerfil(l.encuestador)} · ${fmtFecha(l.inicio)} · ${ETQ[l.resultado] || l.resultado || 'sin cerrar'}`;
   $('rev-audio-msg').textContent = l.archivo; $('rev-msg').textContent = '';
+  $('rev-comentario').hidden = !l.comentario; $('rev-comentario').textContent = l.comentario ? 'Comentario para CORNARE: ' + l.comentario : '';
   const a = $('rev-audio'); a.removeAttribute('src');
   const url = await sb.rpc('enc_url_grabacion', { p_archivo: l.archivo });
   if (url.error) $('rev-audio-msg').textContent = 'No se pudo abrir la grabación: ' + url.error.message;
@@ -874,6 +881,9 @@ $('casos-exportar').onclick = async () => {
     if (ciL >= 0) hojaLlam.forEach((f, i) => { const ref = XLSX.utils.encode_cell({ r: i + 1, c: ciL }); if (f.enlace_drive && hL[ref]) hL[ref].l = { Target: f.enlace_drive }; });
     XLSX.utils.book_append_sheet(wb, hL, 'Llamadas');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dic), 'Diccionario');
+    const coms = llam.filter(l => l.comentario).map(l => ({ id_caso: l.caso_id, fecha: fmtFecha(l.inicio), encuestador: nombrePerfil(l.encuestador),
+      resultado: ETQ[l.resultado] || l.resultado || '', comentario: l.comentario }));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(coms.length ? coms : [{ id_caso: '', fecha: '', encuestador: '', resultado: '', comentario: 'Sin comentarios por ahora' }]), 'Comentarios para CORNARE');
     if (llamPrueba.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(llamPrueba.map(l => ({
       llamada_id: l.id, caso: l.caso_id, encuestador: nombrePerfil(l.encuestador), inicio: fmtFecha(l.inicio), duracion_seg: l.duracion_seg,
       resultado: l.resultado, grabacion: l.archivo, ...verificarGrabacion(M, l.archivo, debeTenerAudio(l), l.duracion_seg),

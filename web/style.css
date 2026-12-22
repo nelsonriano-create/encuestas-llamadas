@@ -221,3 +221,9 @@ dialog#dlg-persona { width:min(1100px,96vw); max-height:92vh; overflow:auto; bac
   .tab-cab h2 { font-size:1.25rem; }
   .paneles { grid-template-columns:1fr; }
 }
+
+.completa { display:inline-block; background:#dcfce7; color:#166534; font-weight:700; border-radius:999px; padding:.2rem .7rem; font-size:.85rem; white-space:nowrap; }
+.e-efectiva { background:#dcfce7; color:#166534; font-weight:700; }
+.pqr { display:block; margin-top:.4rem; }
+.pqr small { color:#5b6b7b; font-weight:400; }
+.rev-comentario { background:#fff4e5; border-left:4px solid #f0965a; padding:.5rem .8rem; border-radius:6px; margin:.5rem 0; }

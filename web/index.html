@@ -126,6 +126,8 @@
             <input type="datetime-local" id="cierre-rellamar">
           </label>
           <label>Notas <textarea id="cierre-notas" rows="2"></textarea></label>
+          <label class="pqr">Comentario, queja u observación para CORNARE <small>(opcional: solo si la persona quiere dejar algo; escríbalo con sus palabras)</small>
+            <textarea id="cierre-comentario" rows="2"></textarea></label>
           <button id="btn-cerrar" class="primario">Guardar y cerrar caso</button>
           <p id="cierre-error" class="error"></p>
         </div>
@@ -309,6 +311,7 @@
     <audio id="rev-audio" controls></audio>
     <p id="rev-audio-msg" class="nota"></p>
     <p class="nota">Respuestas registradas por el encuestador en esta llamada (solo lectura).</p>
+    <p id="rev-comentario" class="rev-comentario" hidden></p>
     <ul id="rev-respuestas" class="rev-respuestas"></ul>
     <fieldset class="rev-calidad">
       <legend>Control de calidad</legend>
