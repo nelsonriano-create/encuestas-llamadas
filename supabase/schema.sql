@@ -168,7 +168,7 @@ create or replace function public.enc_cerrar_llamada(
   p_respuestas jsonb default null, p_completada boolean default false, p_consentimiento boolean default null,
   p_version text default null)
 returns void language plpgsql security definer set search_path = public as $$
-declare l enc_llamadas;
+declare l enc_llamadas; n_fs int;
 begin
   select * into l from enc_llamadas where id = p_id and (encuestador = auth.uid() or enc_es_supervisor());
   if l.id is null then raise exception 'llamada no encontrada'; end if;
@@ -176,9 +176,18 @@ begin
     raise exception 'Una llamada efectiva requiere el formulario completo';
   end if;
   update enc_llamadas set resultado = p_resultado, notas = p_notas, fin = coalesce(fin, now()) where id = p_id;
+  -- "Fuera de servicio" puede ser una falla pasajera de la ruta: se reintenta 3 h después
+  -- y solo queda cerrado tras 3 intentos con ese resultado en horas distintas.
+  if p_resultado = 'fuera_de_servicio' then
+    select count(distinct date_trunc('hour', coalesce(inicio, fin))) into n_fs
+      from enc_llamadas where caso_id = l.caso_id and resultado = 'fuera_de_servicio';
+  end if;
   update enc_casos set estado = p_resultado,
          rellamar_en = case when p_resultado in ('rellamar','no_contesta','ocupado','buzon')
-                            then coalesce(p_rellamar_en, now() + interval '2 hours') else null end,
+                              then coalesce(p_rellamar_en, now() + interval '2 hours')
+                            when p_resultado = 'fuera_de_servicio' and n_fs < 3
+                              then now() + interval '3 hours'
+                            else null end,
          actualizado = now()
    where id = l.caso_id;
   if p_respuestas is not null and p_respuestas <> '{}'::jsonb then
@@ -433,7 +442,8 @@ begin
    where k.asignado_a = auth.uid()
      and exists(select 1 from enc_asignaciones a where a.encuestador = k.asignado_a and a.municipio = k.municipio and a.activa)
      and (k.estado = 'rellamar' and coalesce(k.rellamar_en, now()) <= now()
-          or k.estado in ('pendiente','no_contesta','ocupado','buzon') and coalesce(k.rellamar_en, now()) <= now())
+          or k.estado in ('pendiente','no_contesta','ocupado','buzon') and coalesce(k.rellamar_en, now()) <= now()
+          or k.estado = 'fuera_de_servicio' and k.rellamar_en <= now())
      and k.intentos < 6
    order by (k.estado='rellamar') desc, k.intentos, k.prioridad nulls last, k.ultima_llamada nulls first, k.id
    limit 1 for update skip locked;

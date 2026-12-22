@@ -400,14 +400,14 @@ async function cargarMisCasos() {
   let q = sb.from('enc_casos').select('*').eq('asignado_a', S.perfil.id).order('prioridad').order('id').limit(5000);
   if ($('mis-municipio').value) q = q.eq('municipio', $('mis-municipio').value);
   const f = $('mis-filtro').value;
-  if (f === 'activos') q = q.in('estado', ['pendiente', 'en_curso', 'no_contesta', 'ocupado', 'buzon', 'rellamar']);
+  if (f === 'activos') q = q.or('estado.in.(pendiente,en_curso,no_contesta,ocupado,buzon,rellamar),and(estado.eq.fuera_de_servicio,rellamar_en.not.is.null)');
   if (f === 'efectiva') q = q.eq('estado', 'efectiva');
-  if (f === 'cerrados') q = q.in('estado', ['rechazo', 'incompleta', 'numero_errado', 'fuera_de_servicio', 'fuera_de_muestra']);
+  if (f === 'cerrados') q = q.or('estado.in.(rechazo,incompleta,numero_errado,fuera_de_muestra),and(estado.eq.fuera_de_servicio,rellamar_en.is.null)');
   const { data, error } = await q;
   if (error) return alert(error.message);
   const activos = new Set(S.misAsig.filter(a => a.activa).map(a => a.municipio));
   $('tabla-mis-casos').innerHTML = '<tr><th class="num">N°</th><th>ID</th><th>Nombre</th><th>Municipio</th><th>Teléfono</th><th>Estado</th><th>Intentos</th><th>Rellamar</th><th></th></tr>' +
-    data.map((c, i) => `<tr class="fila-${grupoEstado(c.estado)}${activos.has(c.municipio) ? '' : ' fila-cerrado'}"><td class="num">${i + 1}</td><td><b>${esc(c.id)}</b></td><td>${esc(c.nombre)}</td><td>${esc(c.municipio)}</td><td>${esc(c.telefono)}</td>
+    data.map((c, i) => `<tr class="fila-${grupoEstado(c.estado, c.rellamar_en)}${activos.has(c.municipio) ? '' : ' fila-cerrado'}"><td class="num">${i + 1}</td><td><b>${esc(c.id)}</b></td><td>${esc(c.nombre)}</td><td>${esc(c.municipio)}</td><td>${esc(c.telefono)}</td>
       <td><span class="estado e-${c.estado}">${ETQ[c.estado] || c.estado}</span></td>
       <td>${c.intentos}</td><td>${fmtFecha(c.rellamar_en)}</td><td>${c.estado !== 'efectiva' && activos.has(c.municipio) ? `<button data-abrir="${esc(c.id)}">Abrir</button>` : ''}</td></tr>`).join('');
   $('tabla-mis-casos').onclick = ev => {
@@ -422,7 +422,8 @@ $('mis-recargar').onclick = cargarMisCasos;
 // ====================================================================
 // Mis municipios y metas (encuestador) + avisos de meta cumplida
 // ====================================================================
-const grupoEstado = e => e === 'pendiente' ? 'pend' : e === 'efectiva' ? 'efec' : ['rechazo', 'numero_errado', 'fuera_de_servicio', 'fuera_de_muestra', 'incompleta'].includes(e) ? 'cerr' : 'gest';
+// "Fuera de servicio" sigue en gestión mientras tenga fecha de reintento (se cierra al 3er intento).
+const grupoEstado = (e, rellamar) => e === 'pendiente' ? 'pend' : e === 'efectiva' ? 'efec' : ['rechazo', 'numero_errado', 'fuera_de_muestra', 'incompleta'].includes(e) || (e === 'fuera_de_servicio' && !rellamar) ? 'cerr' : 'gest';
 const barra = (v, m) => `<div class="mini-barra"><div style="width:${Math.min(100, m ? v / m * 100 : 0)}%"></div></div>`;
 S.misAsig = [];
 async function cargarMisAsignaciones() {
