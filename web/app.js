@@ -638,11 +638,36 @@ $('casos-subir').onclick = async () => {
   }
   $('casos-msg').textContent = `Listo: ${total} casos cargados o actualizados.`;
 };
+// Lista de grabaciones que el servidor publica cada 30 min (tamaño y, si ya se copió, ID en Google Drive)
+async function cargarManifiesto() {
+  const { data: url, error } = await sb.rpc('enc_url_grabacion', { p_archivo: 'manifiesto.json' });
+  if (error) throw new Error('no se pudo firmar el manifiesto: ' + error.message);
+  const r = await fetch(url, { cache: 'no-store' });
+  if (!r.ok) throw new Error('el servidor aún no publica la lista de grabaciones (HTTP ' + r.status + ')');
+  return r.json();
+}
+const KBPS_GRAB = 24;           // mp3 mono 24 kbps (post-grabacion.sh)
+const MIN_BYTES_AUDIO = 10000;  // menos de ~3 s de audio = vacía
+function verificarGrabacion(M, archivo, efectiva, duracionLlamada) {
+  if (!M) return { verificacion: 'SIN VERIFICAR' };
+  const a = archivo && M.archivos[archivo];
+  const seg = a ? Math.round(a.b * 8 / (KBPS_GRAB * 1000)) : '';
+  const enlace = a && a.d ? `https://drive.google.com/file/d/${a.d}/view` : '';
+  let v = 'OK';
+  if (!archivo || !a) v = efectiva ? 'FALTA' : 'SIN AUDIO';
+  else if (a.b < MIN_BYTES_AUDIO) v = efectiva ? 'VACÍA' : 'SIN AUDIO';
+  else if (duracionLlamada > 30 && Math.abs(seg - duracionLlamada) > Math.max(20, duracionLlamada * 0.3)) v = 'REVISAR DURACIÓN';
+  else if (M.drive && !enlace) v = 'OK (aún no está en Drive)';
+  return { verificacion: v, bytes_audio: a ? a.b : '', duracion_audio_seg: seg, enlace_drive: enlace };
+}
+
 $('casos-exportar').onclick = async () => {
   $('casos-msg2').textContent = 'Preparando Excel…';
   try {
     await cargarPerfiles(); await cargarInstrumento();
     const [casos, resp, llam] = await Promise.all([todo('enc_casos'), todo('enc_respuestas', '*', 'caso_id'), todo('enc_llamadas', '*', 'inicio')]);
+    let M = null, avisoM = '';
+    try { M = await cargarManifiesto(); } catch (e) { avisoM = ' Ojo: grabaciones sin verificar (' + e.message + ').'; }
     const preg = S.instrumento ? S.instrumento.preguntas.filter(p => !['nota', 'seccion'].includes(p.tipo)) : [];
     const R = Object.fromEntries(resp.map(r => [r.caso_id, r]));
     const LL = Object.fromEntries(llam.map(l => [l.id, l]));
@@ -655,7 +680,8 @@ $('casos-exportar').onclick = async () => {
         // La grabación es la de la llamada exacta en que se respondió el formulario (si no hay, la última)
         ...(() => { const l = (r.llamada_id && LL[r.llamada_id]) || ultima[c.id]; return {
           llamada_id: l ? l.id : '', fecha_llamada: l ? fmtFecha(l.inicio) : '', duracion_seg: l ? l.duracion_seg : '',
-          grabacion: l && l.contestada ? l.archivo : '' }; })(),
+          grabacion: l ? l.archivo : '',
+          ...verificarGrabacion(M, l && l.archivo, c.estado === 'efectiva', l && l.duracion_seg) }; })(),
         version_instrumento: r.instrumento_version || '', completada: r.completada ? 'sí' : ''
       };
       for (const [k, v] of Object.entries(c.datos || {})) fila['base_' + k] = v;
@@ -665,19 +691,34 @@ $('casos-exportar').onclick = async () => {
     const hojaLlam = llam.map(l => ({
       llamada_id: l.id, caso: l.caso_id, encuestador: nombrePerfil(l.encuestador), telefono: l.telefono,
       inicio: fmtFecha(l.inicio), contestada: fmtFecha(l.contestada), fin: fmtFecha(l.fin), duracion_seg: l.duracion_seg,
-      resultado: l.resultado, causa: l.causa, notas: l.notas, grabacion: l.contestada ? l.archivo : ''
+      resultado: l.resultado, causa: l.causa, notas: l.notas, grabacion: l.archivo,
+      ...verificarGrabacion(M, l.archivo, l.resultado === 'efectiva', l.duracion_seg)
     }));
+    const efectivas = hojaCasos.filter(f => f.estado === 'efectiva');
+    const problemas = efectivas.filter(f => !String(f.verificacion).startsWith('OK'));
     const dic = [];
     for (const p of preg) {
       if (p.opciones) p.opciones.forEach(o => dic.push({ pregunta: p.id, texto: p.texto, valor: o.valor, etiqueta: o.etiqueta }));
       else dic.push({ pregunta: p.id, texto: p.texto, valor: '', etiqueta: p.tipo });
     }
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hojaCasos), 'Casos y respuestas');
+    const hC = XLSX.utils.json_to_sheet(hojaCasos);
+    // El enlace de Drive como hipervínculo que se abre con clic
+    const cols = Object.keys(hojaCasos[0] || {}), ci = cols.indexOf('enlace_drive');
+    if (ci >= 0) hojaCasos.forEach((f, i) => { const ref = XLSX.utils.encode_cell({ r: i + 1, c: ci }); if (f.enlace_drive && hC[ref]) hC[ref].l = { Target: f.enlace_drive }; });
+    XLSX.utils.book_append_sheet(wb, hC, 'Casos y respuestas');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([
+      { dato: 'Encuestas efectivas', valor: efectivas.length },
+      { dato: 'Con grabación OK', valor: efectivas.filter(f => String(f.verificacion).startsWith('OK')).length },
+      { dato: 'Con problema (ver abajo)', valor: problemas.length },
+      { dato: 'Lista de grabaciones del servidor', valor: M ? M.generado : 'no disponible' },
+      { dato: 'Copia en Google Drive', valor: M ? (M.drive ? 'sí' : 'no configurada') : '' },
+      ...problemas.map(f => ({ dato: f.id, valor: f.verificacion + (f.grabacion ? ' · ' + f.grabacion : '') }))
+    ]), 'Verificación');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hojaLlam), 'Llamadas');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dic), 'Diccionario');
     XLSX.writeFile(wb, `encuestas_${ahoraBogota()}.xlsx`);
-    $('casos-msg2').textContent = `Exportados ${casos.length} casos y ${llam.length} llamadas.`;
+    $('casos-msg2').textContent = `Exportados ${casos.length} casos y ${llam.length} llamadas. Efectivas: ${efectivas.length}, con problema de grabación: ${M ? problemas.length : '?'}.` + avisoM;
   } catch (e) { $('casos-msg2').textContent = 'Error: ' + e.message; }
 };
 

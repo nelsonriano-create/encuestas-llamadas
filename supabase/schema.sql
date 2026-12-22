@@ -198,7 +198,7 @@ language plpgsql stable security definer set search_path = public, extensions as
 declare s text; e bigint; uri text;
 begin
   if not enc_es_supervisor() then raise exception 'solo supervisores'; end if;
-  if p_archivo !~ '^[A-Za-z0-9_-]+\.mp3$' then raise exception 'archivo inválido'; end if;
+  if p_archivo !~ '^[A-Za-z0-9_-]+\.mp3$' and p_archivo <> 'manifiesto.json' then raise exception 'archivo inválido'; end if;
   select valor into s from enc_config_privada where clave = 'secure_link_secreto';
   if s is null then raise exception 'falta secure_link_secreto en enc_config_privada'; end if;
   e := extract(epoch from now())::bigint + 3600;

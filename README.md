@@ -87,6 +87,27 @@ En el servidor: `rclone config` → nuevo remoto llamado **`drive`**, tipo Googl
 - **App web (HTML/JS/CSS):** se actualiza sola. Cada 5 minutos el servidor revisa `main` en GitHub y copia la carpeta `web/`. Esto lo hace un usuario sin privilegios (`encuestas-web`), que no ejecuta nada del repositorio y no reinicia Asterisk ni nginx, así que no corta llamadas. Para ver la versión nueva, recargue la página entre llamadas. Registro: `journalctl -u encuestas-actualizar-web`.
 - **Asterisk, nginx o instalador:** se actualizan a mano con el comando de `arrancar.sh`. Ese comando reinicia Asterisk, así que hágalo cuando nadie esté en llamada.
 
+## Verificación de grabaciones y copia en Google Drive
+
+Cada 30 minutos el servidor publica `manifiesto.json`, la lista de las grabaciones con su tamaño. Si está conectado a Drive, primero copia las grabaciones nuevas y anota el ID de cada archivo en Drive. Al exportar (Casos → Exportar), cada fila trae:
+
+- `verificacion`: OK, FALTA, VACÍA, REVISAR DURACIÓN u OK (aún no está en Drive).
+- `bytes_audio`, `duracion_audio_seg` y `enlace_drive` (hipervínculo).
+
+La hoja **Verificación** resume cuántas efectivas tienen su audio y lista las que tienen problema. Nada se borra.
+
+**Conectar Google Drive (una sola vez):**
+
+1. En su computador (Windows), descargue rclone desde https://rclone.org/downloads/ (Windows, Intel/AMD 64 bit) y descomprímalo.
+2. En la consola de Vultr escriba `rclone config` y responda así:
+   - `n` (remoto nuevo), nombre `drive`, tipo `drive`.
+   - Deje en blanco `client_id` y `client_secret`.
+   - En `scope` elija `drive.file`: rclone solo ve lo que él mismo crea.
+   - Deje en blanco `service_account_file`, responda `n` a las opciones avanzadas y `n` a "Use web browser to automatically authenticate".
+3. La consola muestra una línea `rclone authorize "drive" "..."`. Ejecútela en el computador, en la carpeta de rclone (`rclone.exe authorize "drive" "..."`). Se abre el navegador: entre con la cuenta de Google que va a compartir con el cliente.
+4. Copie el código que aparece en el computador, péguelo en la consola de Vultr y termine con `n` (no es unidad compartida), `y` y `q`.
+5. Ejecute `/usr/local/bin/encuestas-manifiesto` para la primera copia. Aparece en Drive la carpeta **grabaciones-encuestas**: compártala solo con las personas del cliente que deben verificar.
+
 ## Archivos
 
 | Ruta | Qué es |

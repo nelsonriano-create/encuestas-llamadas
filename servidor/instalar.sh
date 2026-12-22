@@ -160,10 +160,12 @@ mkdir -p /etc/letsencrypt/renewal-hooks/deploy
 printf '#!/bin/sh\nsystemctl reload nginx\n' > /etc/letsencrypt/renewal-hooks/deploy/nginx.sh
 chmod +x /etc/letsencrypt/renewal-hooks/deploy/nginx.sh
 
-echo "==> Copia diaria a Google Drive (solo si existe el remoto rclone 'drive')"
-cat > /etc/cron.d/encuestas-respaldo <<'CRON'
-30 23 * * * root rclone listremotes 2>/dev/null | grep -q '^drive:' && rclone copy /var/grabaciones drive:grabaciones-encuestas --include '*.mp3' >> /var/log/encuestas-respaldo.log 2>&1
+echo "==> Verificación de grabaciones y copia a Google Drive (cada 30 min; Drive solo si existe el remoto rclone 'drive')"
+install -m 755 "$RAIZ/servidor/manifiesto.sh" /usr/local/bin/encuestas-manifiesto
+cat > /etc/cron.d/encuestas-respaldo <<CRON
+*/30 * * * * root DRIVE_CARPETA=${DRIVE_CARPETA:-grabaciones-encuestas} /usr/local/bin/encuestas-manifiesto
 CRON
+/usr/local/bin/encuestas-manifiesto || true
 
 echo
 echo "====================================================================="
