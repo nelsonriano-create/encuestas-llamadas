@@ -102,3 +102,16 @@ dialog#dlg-clave { border:1px solid var(--borde); border-radius:10px; padding:1.
 dialog#dlg-clave::backdrop { background:rgba(15,23,42,.45); }
 dialog#dlg-clave h3 { margin-top:0; }
 .ayuda-clave { font-size:.85em; color:#6b7280; }
+
+dialog#dlg-revision { border:1px solid var(--borde); border-radius:10px; padding:1em 1.2em; width:min(820px, 96vw); max-height:92vh; }
+dialog#dlg-revision::backdrop { background:rgba(15,23,42,.45); }
+.rev-cab { display:flex; justify-content:space-between; align-items:center; gap:1em; }
+.rev-cab h3 { margin:0; }
+#rev-audio { width:100%; position:sticky; top:0; z-index:1; background:#fff; }
+.rev-respuestas { padding-left:0; list-style:none; }
+.rev-respuestas li { margin:.5em 0; }
+.rev-respuestas .rev-p { color:#475569; font-size:.9em; }
+.rev-respuestas .rev-r { font-weight:600; }
+.rev-respuestas .rev-vacia { color:#b91c1c; font-weight:600; }
+.rev-calidad { border:1px solid var(--borde); border-radius:8px; margin-top:1em; display:flex; flex-wrap:wrap; gap:.6em 1.2em; align-items:center; }
+.rev-calidad textarea { width:100%; }

@@ -179,8 +179,6 @@
           <input type="date" id="ll-fecha">
           <button id="ll-buscar" class="primario">Buscar</button>
         </div>
-        <audio id="reproductor" controls hidden></audio>
-        <p id="reproductor-titulo"></p>
         <table class="tabla" id="tabla-llamadas"></table>
       </div>
     </main>
@@ -241,6 +239,26 @@
       <div class="botones"><button type="submit" class="primario" id="clave-guardar">Guardar</button>
         <button type="button" id="clave-cancelar">Cancelar</button></div>
     </form>
+  </dialog>
+
+  <dialog id="dlg-revision">
+    <div class="rev-cab">
+      <h3 id="rev-titulo">Revisar llamada</h3>
+      <button type="button" id="rev-cerrar">Cerrar</button>
+    </div>
+    <audio id="rev-audio" controls></audio>
+    <p id="rev-audio-msg" class="nota"></p>
+    <p class="nota">Respuestas registradas por el encuestador en esta llamada (solo lectura).</p>
+    <ul id="rev-respuestas" class="rev-respuestas"></ul>
+    <fieldset class="rev-calidad">
+      <legend>Control de calidad</legend>
+      <label><input type="radio" name="rev-veredicto" value="coincide"> Coincide</label>
+      <label><input type="radio" name="rev-veredicto" value="parcial"> Coincide en parte</label>
+      <label><input type="radio" name="rev-veredicto" value="no_coincide"> No coincide</label>
+      <textarea id="rev-nota" rows="2" placeholder="Nota (qué no coincide, en qué pregunta…)"></textarea>
+      <button type="button" id="rev-guardar" class="primario">Guardar revisión</button>
+      <span id="rev-msg"></span>
+    </fieldset>
   </dialog>
 
   <audio id="audio-remoto" autoplay></audio>

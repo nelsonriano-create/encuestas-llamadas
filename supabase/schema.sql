@@ -544,3 +544,18 @@ insert into public.enc_cuotas(municipio, poblacion, porcentaje, cuota) values
 ('Alejandría',5285,0.65,5),
 ('Concepción',5112,0.63,5)
 on conflict (municipio) do nothing;
+
+-- Control de calidad (migración encuestas_revision_calidad): separado de enc_respuestas, nunca las modifica.
+create table if not exists public.enc_revisiones (
+  llamada_id uuid primary key references public.enc_llamadas(id),
+  veredicto  text not null check (veredicto in ('coincide','no_coincide','parcial')),
+  nota       text,
+  revisor    uuid not null default auth.uid() references public.enc_perfiles(id),
+  revisado   timestamptz not null default now()
+);
+alter table public.enc_revisiones enable row level security;
+drop policy if exists enc_revisiones_sup on public.enc_revisiones;
+create policy enc_revisiones_sup on public.enc_revisiones for all to authenticated
+  using (public.enc_es_supervisor()) with check (public.enc_es_supervisor());
+revoke all on public.enc_revisiones from anon;
+grant select, insert, update on public.enc_revisiones to authenticated;

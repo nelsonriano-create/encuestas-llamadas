@@ -576,6 +576,8 @@ let PERFILES = [];
 async function cargarPerfiles() { const { data } = await sb.from('enc_perfiles').select('*').order('correo'); PERFILES = data || []; return PERFILES; }
 const nombrePerfil = id => { const p = PERFILES.find(x => x.id === id); return p ? (p.nombre || p.correo) : ''; };
 
+let REV = {};
+const ETQ_REV = { coincide: '✔ Coincide', parcial: '◐ En parte', no_coincide: '✘ No coincide' };
 async function cargarLlamadas() {
   if (!PERFILES.length) await cargarPerfiles();
   const sel = $('ll-encuestador');
@@ -588,22 +590,70 @@ async function cargarLlamadas() {
     const d = $('ll-fecha').value;
     q = q.gte('inicio', d + 'T00:00:00-05:00').lt('inicio', d + 'T23:59:59.999-05:00');
   }
+  const { data: revs } = await sb.from('enc_revisiones').select('llamada_id,veredicto');
+  REV = Object.fromEntries((revs || []).map(r => [r.llamada_id, r.veredicto]));
   const { data, error } = await q;
   if (error) return alert(error.message);
   $('tabla-llamadas').innerHTML = '<tr><th>Inicio</th><th>Caso</th><th>Encuestador</th><th>Teléfono</th><th>Duración</th><th>Resultado</th><th>Notas</th><th>Grabación</th></tr>' +
     data.map(l => `<tr><td>${fmtFecha(l.inicio)}</td><td>${esc(l.caso_id)}</td><td>${esc(nombrePerfil(l.encuestador))}</td><td>${esc(l.telefono)}</td>
       <td>${fmtDur(l.duracion_seg)}</td><td>${l.resultado ? `<span class="estado e-${l.resultado}">${ETQ[l.resultado] || l.resultado}</span>` : '<em>abierta</em>'}</td>
-      <td>${esc(l.notas)}</td><td>${l.contestada && l.archivo ? `<button data-archivo="${esc(l.archivo)}">▶ Escuchar</button>` : ''}</td></tr>`).join('');
+      <td>${esc(l.notas)}</td><td>${l.contestada && l.archivo ? `<button data-revisar="${esc(l.id)}">▶ Escuchar y revisar</button>` : ''}${REV[l.id] ? ` <span class="estado">${esc(ETQ_REV[REV[l.id]])}</span>` : ''}</td></tr>`).join('');
 }
 $('ll-buscar').onclick = cargarLlamadas;
-$('tabla-llamadas').onclick = async ev => {
-  const archivo = ev.target.dataset.archivo; if (!archivo) return;
-  const { data, error } = await sb.rpc('enc_url_grabacion', { p_archivo: archivo });
+$('tabla-llamadas').onclick = ev => { const id = ev.target.dataset.revisar; if (id) abrirRevision(id); };
+
+// Revisión: escuchar la grabación y ver, al lado, lo que registró el encuestador en ESA llamada.
+async function abrirRevision(llamadaId) {
+  const { data: l, error } = await sb.from('enc_llamadas').select('*').eq('id', llamadaId).single();
   if (error) return alert(error.message);
-  const a = $('reproductor'); a.hidden = false; a.src = data; a.play();
-  $('reproductor-titulo').innerHTML = `${esc(archivo)} · <a href="${esc(data)}" download="${esc(archivo)}">descargar</a>`;
-  a.onerror = () => { $('reproductor-titulo').textContent = archivo + ' — no se encontró la grabación (¿la llamada no se contestó o aún se está convirtiendo?)'; };
-};
+  $('rev-titulo').textContent = `${l.caso_id} · ${nombrePerfil(l.encuestador)} · ${fmtFecha(l.inicio)} · ${ETQ[l.resultado] || l.resultado || 'sin cerrar'}`;
+  $('rev-audio-msg').textContent = l.archivo; $('rev-msg').textContent = '';
+  const a = $('rev-audio'); a.removeAttribute('src');
+  const url = await sb.rpc('enc_url_grabacion', { p_archivo: l.archivo });
+  if (url.error) $('rev-audio-msg').textContent = 'No se pudo abrir la grabación: ' + url.error.message;
+  else { a.src = url.data; a.onerror = () => { $('rev-audio-msg').textContent = l.archivo + ' — no se encontró la grabación en el servidor.'; }; }
+  // Respuestas: las guardadas con esta llamada
+  const { data: r } = await sb.from('enc_respuestas').select('*').eq('llamada_id', llamadaId).maybeSingle();
+  const lista = $('rev-respuestas');
+  if (!r) lista.innerHTML = '<li class="rev-vacia">En esta llamada no se guardaron respuestas (por ejemplo, no aceptó o no era la persona).</li>';
+  else {
+    let def = S.instrumento;
+    if (r.instrumento_version && (!def || def.version !== r.instrumento_version)) {
+      const { data: ins } = await sb.from('enc_instrumento').select('*').eq('version', r.instrumento_version).maybeSingle();
+      if (ins) def = F.normalizarInstrumento(rellenarNombre({ ...ins.definicion, version: ins.version }));
+    }
+    const resp = r.respuestas || {};
+    const texto = (p, v) => {
+      if (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length)) return null;
+      if (!p.opciones) return String(v);
+      const et = x => { const o = p.opciones.find(o => String(o.valor) === String(x)); return o ? o.etiqueta.replace(/\s*\((NO LEER|escribir)[^)]*\)/gi, '') : x; };
+      return Array.isArray(v) ? v.map(et).join('; ') : et(v);
+    };
+    const preg = def ? F.visibles(def, resp).filter(p => !['nota', 'seccion'].includes(p.tipo)) : Object.keys(resp).map(id => ({ id, texto: id }));
+    lista.innerHTML = preg.map(p => {
+      const t = texto(p, resp[p.id]);
+      const enunciado = p.id === 'consentimiento' ? '¿Acepta participar y que la llamada quede grabada?' : p.texto;
+      return `<li><div class="rev-p">${esc(enunciado)}</div>${t === null ? '<div class="rev-vacia">Sin respuesta</div>' : `<div class="rev-r">${esc(t)}</div>`}</li>`;
+    }).join('');
+  }
+  // Revisión previa
+  document.querySelectorAll('input[name="rev-veredicto"]').forEach(x => x.checked = false); $('rev-nota').value = '';
+  const { data: rv } = await sb.from('enc_revisiones').select('*').eq('llamada_id', llamadaId).maybeSingle();
+  if (rv) {
+    const x = document.querySelector(`input[name="rev-veredicto"][value="${rv.veredicto}"]`); if (x) x.checked = true;
+    $('rev-nota').value = rv.nota || ''; $('rev-msg').textContent = `Revisada por ${nombrePerfil(rv.revisor)} el ${fmtFecha(rv.revisado)}`;
+  }
+  $('rev-guardar').onclick = async () => {
+    const v = document.querySelector('input[name="rev-veredicto"]:checked');
+    if (!v) { $('rev-msg').textContent = 'Elija Coincide, En parte o No coincide.'; return; }
+    const { error } = await sb.from('enc_revisiones').upsert({ llamada_id: llamadaId, veredicto: v.value, nota: $('rev-nota').value || null, revisor: S.perfil.id, revisado: new Date().toISOString() });
+    $('rev-msg').textContent = error ? 'No se pudo guardar: ' + error.message : 'Revisión guardada.';
+    if (!error) { REV[llamadaId] = v.value; cargarLlamadas(); }
+  };
+  $('dlg-revision').showModal();
+}
+$('rev-cerrar').onclick = () => { $('rev-audio').pause(); $('dlg-revision').close(); };
+$('dlg-revision').addEventListener('close', () => $('rev-audio').pause());
 
 // ====================================================================
 // Casos: carga, reparto y exportación (supervisor)
@@ -669,6 +719,8 @@ $('casos-exportar').onclick = async () => {
   try {
     await cargarPerfiles(); await cargarInstrumento();
     const [casos, resp, llam] = await Promise.all([todo('enc_casos'), todo('enc_respuestas', '*', 'caso_id'), todo('enc_llamadas', '*', 'inicio')]);
+    let RV = {};
+    try { RV = Object.fromEntries((await todo('enc_revisiones', '*', 'llamada_id')).map(r => [r.llamada_id, r])); } catch { }
     let M = null, avisoM = '';
     try { M = await cargarManifiesto(); } catch (e) { avisoM = ' Ojo: grabaciones sin verificar (' + e.message + ').'; }
     const preg = S.instrumento ? S.instrumento.preguntas.filter(p => !['nota', 'seccion'].includes(p.tipo)) : [];
@@ -695,6 +747,7 @@ $('casos-exportar').onclick = async () => {
       llamada_id: l.id, caso: l.caso_id, encuestador: nombrePerfil(l.encuestador), telefono: l.telefono,
       inicio: fmtFecha(l.inicio), contestada: fmtFecha(l.contestada), fin: fmtFecha(l.fin), duracion_seg: l.duracion_seg,
       resultado: l.resultado, causa: l.causa, notas: l.notas, grabacion: l.archivo,
+      revision_calidad: RV[l.id] ? ETQ_REV[RV[l.id].veredicto] : '', nota_revision: RV[l.id] ? RV[l.id].nota || '' : '',
       ...verificarGrabacion(M, l.archivo, debeTenerAudio(l), l.duracion_seg)
     }));
     const efectivas = hojaCasos.filter(f => f.estado === 'efectiva');
