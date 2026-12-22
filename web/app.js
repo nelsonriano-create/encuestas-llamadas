@@ -549,7 +549,7 @@ async function cargarAsignacion() {
       const q = Q[m], x = R[m] || { casos: 0, libres: 0, llamados: 0, efectivas: 0 };
       if (q) { tc += q.cuota; te += x.efectivas; }
       return `<tr><td><b>${esc(m)}</b></td><td>${q ? Number(q.porcentaje).toFixed(1) + ' %' : '—'}</td><td>${q ? q.cuota : '—'}</td><td>${metaAsig[m] || ''}</td>
-        <td>${x.casos}</td><td>${x.libres}</td><td>${x.llamados}</td><td><b>${x.efectivas}</b></td>
+        <td>${x.casos}</td><td>${x.libres}${x.libres_ya_llamados ? `<br><small>${x.libres_ya_llamados} ya llamados</small>` : ''}</td><td>${x.llamados}</td><td><b>${x.efectivas}</b>${x.efectivas_generales ? `<br><small>${x.efectivas_generales} de generales</small>` : ''}</td>
         <td>${q ? barra(x.efectivas, q.cuota) + ' ' + Math.round(x.efectivas / q.cuota * 100) + ' %' : 'se reparte según la P2'}</td><td>${esc((quien[m] || []).join(', '))}</td></tr>`;
     }).join('') + `<tr class="total"><td>Total</td><td>100 %</td><td>${tc}</td><td></td><td></td><td></td><td></td><td>${te}</td><td>${barra(te, tc)} ${tc ? Math.round(te / tc * 100) : 0} %</td><td></td></tr>`;
   const cerradas = a.data.filter(x => !x.activa);
@@ -583,7 +583,7 @@ $('tabla-asig-activas').onclick = async ev => {
     if (n === null) return;
     res = await sb.rpc('enc_asignar_municipio', { p_encuestador: x.encuestador, p_municipio: x.municipio, p_meta: x.meta, p_casos: n === '' ? null : Number(n) });
   } else {
-    if (!confirm(`¿Cerrar ${x.municipio} para ${x.nombre_encuestador}? Los casos que no ha llamado quedan libres para otro encuestador.`)) return;
+    if (!confirm(`¿Cerrar ${x.municipio} para ${x.nombre_encuestador}? Los contactos sin llamar y los que están en gestión (no contesta, ocupado, buzón, volver a llamar) quedan libres para otro encuestador. Las encuestas hechas y sus pagos no cambian.`)) return;
     res = await sb.rpc('enc_cerrar_asignacion', { p_id: x.id });
   }
   if (res.error) return alert(res.error.message);
@@ -977,7 +977,7 @@ $('tabla-equipo').onclick = async ev => {
   }
   const accion = ev.target.dataset.accion; if (!accion) return;
   const preguntas = {
-    desactivar: `¿Desactivar a ${p.nombre || p.correo}? No podrá entrar y su cuenta de llamadas (${p.sip_usuario || 'ninguna'}) queda libre para otra persona. Sus llamadas y encuestas se conservan.`,
+    desactivar: `¿Desactivar a ${p.nombre || p.correo}? No podrá entrar y su cuenta de llamadas (${p.sip_usuario || 'ninguna'}) queda libre para otra persona. También se cierran sus municipios y sus contactos pendientes quedan libres. Sus llamadas y encuestas se conservan.`,
     reactivar: `¿Reactivar a ${p.nombre || p.correo}? Se le asigna una cuenta de llamadas libre.`,
     restablecer: `¿Darle una contraseña nueva a ${p.nombre || p.correo}? La actual deja de servir.`
   };
