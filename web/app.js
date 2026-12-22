@@ -9,7 +9,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ETQ = {
   pendiente: 'Pendiente', en_curso: 'En curso', efectiva: 'Efectiva', no_contesta: 'No contesta', ocupado: 'Ocupado',
-  buzon: 'Buzón', rellamar: 'Rellamar', incompleta: 'Incompleta', rechazo: 'Rechazo', numero_errado: 'Número errado',
+  buzon: 'Buzón', rellamar: 'Rellamar', incompleta: 'Incompleta', rechazo: 'Rechazo', numero_errado: 'Número errado', fuera_de_servicio: 'Fuera de servicio',
   fuera_de_muestra: 'Fuera de muestra'
 };
 // Casos de prueba (PRUEBA-…): no cuentan en avance, metas, verificación ni entrega; van aparte.
@@ -305,7 +305,7 @@ function setBotones(enLlamada) {
 function finLlamada(id, causa) {
   S.sesion = null; setBotones(false); pararCronometro();
   $('llamada-estado').classList.remove('en-llamada');
-  const sugerido = { Busy: 'ocupado', 'No Answer': 'no_contesta', Unavailable: 'buzon', 'Not Found': 'numero_errado', Rejected: 'no_contesta', 'Address Incomplete': 'numero_errado' }[causa];
+  const sugerido = { Busy: 'ocupado', 'No Answer': 'no_contesta', Unavailable: 'buzon', 'Not Found': 'fuera_de_servicio', Rejected: 'no_contesta', 'Address Incomplete': 'fuera_de_servicio' }[causa];
   $('llamada-estado').textContent = 'Llamada terminada' + (causa && causa !== 'Terminated' && causa !== 'Canceled' ? ` (${causa})` : '') + '. Cierre el intento.';
   if (!$('cierre-resultado').value && sugerido && !S.llamada?.contestada) $('cierre-resultado').value = sugerido;
   $('cierre-resultado').dispatchEvent(new Event('change'));
@@ -402,7 +402,7 @@ async function cargarMisCasos() {
   const f = $('mis-filtro').value;
   if (f === 'activos') q = q.in('estado', ['pendiente', 'en_curso', 'no_contesta', 'ocupado', 'buzon', 'rellamar']);
   if (f === 'efectiva') q = q.eq('estado', 'efectiva');
-  if (f === 'cerrados') q = q.in('estado', ['rechazo', 'incompleta', 'numero_errado', 'fuera_de_muestra']);
+  if (f === 'cerrados') q = q.in('estado', ['rechazo', 'incompleta', 'numero_errado', 'fuera_de_servicio', 'fuera_de_muestra']);
   const { data, error } = await q;
   if (error) return alert(error.message);
   const activos = new Set(S.misAsig.filter(a => a.activa).map(a => a.municipio));
@@ -422,7 +422,7 @@ $('mis-recargar').onclick = cargarMisCasos;
 // ====================================================================
 // Mis municipios y metas (encuestador) + avisos de meta cumplida
 // ====================================================================
-const grupoEstado = e => e === 'pendiente' ? 'pend' : e === 'efectiva' ? 'efec' : ['rechazo', 'numero_errado', 'fuera_de_muestra', 'incompleta'].includes(e) ? 'cerr' : 'gest';
+const grupoEstado = e => e === 'pendiente' ? 'pend' : e === 'efectiva' ? 'efec' : ['rechazo', 'numero_errado', 'fuera_de_servicio', 'fuera_de_muestra', 'incompleta'].includes(e) ? 'cerr' : 'gest';
 const barra = (v, m) => `<div class="mini-barra"><div style="width:${Math.min(100, m ? v / m * 100 : 0)}%"></div></div>`;
 S.misAsig = [];
 async function cargarMisAsignaciones() {

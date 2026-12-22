@@ -35,7 +35,7 @@ create table if not exists public.enc_casos (
   asignado_a    uuid references public.enc_perfiles(id),
   estado        text not null default 'pendiente'
                 check (estado in ('pendiente','en_curso','efectiva','no_contesta','ocupado','rechazo',
-                                  'rellamar','numero_errado','buzon','incompleta','fuera_de_muestra')),
+                                  'rellamar','numero_errado','fuera_de_servicio','buzon','incompleta','fuera_de_muestra')),
   intentos      int not null default 0,
   rellamar_en   timestamptz,
   ultima_llamada timestamptz,

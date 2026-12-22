@@ -69,7 +69,7 @@ header .logo { height:38px; display:block; }
 .barra { height:14px; background:#e5e7eb; border-radius:7px; overflow:hidden; }
 .barra div { height:100%; background:var(--verde); width:0; transition:width .5s; }
 .estado { padding:.1em .5em; border-radius:10px; font-size:.85em; background:#e5e7eb; white-space:nowrap; }
-.e-efectiva { background:#dcfce7; color:#166534; } .e-rechazo, .e-numero_errado, .e-incompleta, .e-fuera_de_muestra { background:#fee2e2; color:#991b1b; }
+.e-efectiva { background:#dcfce7; color:#166534; } .e-rechazo, .e-numero_errado, .e-fuera_de_servicio, .e-incompleta, .e-fuera_de_muestra { background:#fee2e2; color:#991b1b; }
 .e-rellamar, .e-no_contesta, .e-ocupado, .e-buzon { background:#fef9c3; color:#854d0e; } .e-en_curso { background:#dbeafe; color:#1e40af; }
 #reproductor { width:100%; margin:.5em 0; }
 .diagnostico summary { cursor:pointer; font-weight:600; }
