@@ -397,3 +397,33 @@ table.calor td.activo { outline:2.5px solid #14273D; outline-offset:-1px; }
 .sin-linea::before { display:none !important; }
 .sin-linea { color:#7b8a99; }
 svg.sankey .flujo.nc.activo, svg.sankey .flujo.ot.activo { fill:#9aa8b6; }
+
+/* ===== v5: tablero de cada encuestador ===== */
+.aviso-vacio { background:#fff; border:1px solid #dbe4ee; border-left:4px solid #12867a; border-radius:10px; padding:.8rem 1rem; margin-bottom:1rem; font-size:.92rem; color:#33475b; }
+.aviso-vacio b { color:#14273D; }
+.c-ganado { background:linear-gradient(150deg,#0b2c4d,#165578); border:0; }
+.c-ganado h3, .c-ganado .nota { color:#cfe0f0 !important; }
+.c-ganado .cifra b { color:#fff; }
+.c-ganado .ayuda-i { background:rgba(255,255,255,.2); color:#fff; }
+svg.mapa.propio .muns path.ajeno { stroke:#fff; }
+svg.mapa.propio .etq text.ajeno { fill:#9aa8b6; font-weight:500; }
+svg.mapa.propio .muns path.mio { stroke:#fff; stroke-width:1.6; }
+.atencion.mios li { grid-template-columns: 1.3fr 1fr 3.2rem 6.2rem; cursor:default; }
+.atencion.mios li > span:first-child small { display:block; font-size:.72rem; color:#7b8a99; }
+.barra-seg { display:flex; gap:2px; height:14px; border-radius:7px; overflow:hidden; margin:.3rem 0 .6rem; }
+.barra-seg i { display:block; min-width:3px; }
+.ley-seg { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:1fr 1fr; gap:.3rem 1rem; font-size:.82rem; color:#33475b; }
+.ley-seg li { display:flex; align-items:center; gap:.4rem; }
+.ley-seg i { width:11px; height:11px; border-radius:3px; display:inline-block; }
+.ley-seg b { margin-left:auto; color:#14273D; font-variant-numeric:tabular-nums; }
+dialog#dlg-persona { width:min(1300px, 96vw); }
+#dlg-persona .g-kpis { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.g-calor { margin-bottom:1rem; }
+@media (max-width: 760px) {
+  .g-kpis { grid-template-columns: 1fr 1fr; }
+  .g-kpis .c-meta, .g-kpis .c-ganado { grid-column: 1 / -1; }
+  .g-flujo .mapa-caja { overflow-x:auto; }
+  svg.sankey { min-width:680px; }
+  .atencion.mios li { grid-template-columns: 1fr 3rem 6rem; }
+  .atencion.mios .mbar { display:none; }
+}

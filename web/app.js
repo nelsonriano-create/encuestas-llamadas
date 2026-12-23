@@ -1135,7 +1135,7 @@ async function cargarTablero() {
   if (!S.perfil) return;
   const r = rangoTablero(), sup = S.perfil.rol === 'supervisor';
   $('tab-titulo').textContent = sup ? 'Desempeño del campo' : 'Mi desempeño';
-  const [res, filas] = await Promise.all([sup ? sb.rpc('enc_tablero_global', r) : sb.rpc('enc_tablero_mio', r), sup ? sb.rpc('enc_tablero_filas') : Promise.resolve({ data: null })]);
+  const [res, filas] = await Promise.all([sup ? sb.rpc('enc_tablero_global', r) : sb.rpc('enc_tablero_mio', r), sup ? sb.rpc('enc_tablero_filas') : sb.rpc('enc_tablero_mis_filas')]);
   const { data, error } = res;
   if (error || filas.error) { $('tab-contenido').innerHTML = `<p class="error">${esc((error || filas.error).message)}</p>`; return; }
   $('tab-actualizado').textContent = horaAct(data.actualizado);
@@ -1146,7 +1146,8 @@ async function cargarTablero() {
     pintarGlobal();
     return;
   }
-  $('tab-contenido').innerHTML = (window.TABLERO_EJEMPLO ? '<div class="ejemplo-banda">DATOS DE EJEMPLO para ver el diseño. No son cifras reales.</div>' : '') + htmlPersona(data, true);
+  $('tab-contenido').innerHTML = (window.TABLERO_EJEMPLO ? '<div class="ejemplo-banda">DATOS DE EJEMPLO para ver el diseño. No son cifras reales.</div>' : '') + htmlMio({ ...data, ...(await paramsCampo()) }, filas.data, true);
+  activarTips($('tab-contenido'));
 }
 
 function htmlPersona(d, propio) {
@@ -1468,12 +1469,106 @@ function pintarGlobal() {
   if ($('meta-guardar')) $('meta-guardar').onclick = guardarParametros;
 }
 
+// ---------- Tablero de cada encuestador (v5): solo lo suyo ----------
+function mapaPropio(muns) {
+  const por = Object.fromEntries(muns.map(m => [m.municipio, m]));
+  const M = MAPA.municipios, pad = 8;
+  const formas = Object.entries(M).map(([n, g]) => {
+    const m = por[n];
+    const tip = m ? `<b>${esc(n)}</b><br>${num(m.efectivas)} de ${num(m.meta)} efectivas (${pct(m.efectivas, m.meta)})<br>${num(m.pendientes)} contactos sin llamar · ${ESTADOS[m.est].t}` : `<b>${esc(n)}</b><br>No asignado a usted`;
+    return `<path d="${g.d}" fill="${m ? (m.est === 'inicio' ? '#c9dcec' : ESTADOS[m.est].f) : '#f1f4f7'}" class="${m ? 'mio' : 'ajeno'}" data-tip="${esc(tip)}"/>`;
+  }).join('');
+  const etiquetas = Object.entries(M).map(([n, g]) => `<text x="${g.x}" y="${g.y + 3}" class="${g.a < 2500 ? 'peq' : ''}${por[n] ? ' mio' : ' ajeno'}">${esc(corto(n))}</text>`).join('');
+  return `<div class="mapa-caja" data-tip-caja><svg class="mapa propio" viewBox="${-pad} ${-pad} ${MAPA.w + 2 * pad} ${MAPA.h + 2 * pad}" role="img" aria-label="Mapa con sus municipios asignados">
+      <g class="vecinos">${MAPA.vecinos.map(d => `<path d="${d}"/>`).join('')}</g><g class="muns">${formas}</g><g class="etq">${etiquetas}</g></svg>
+    <div class="mapa-tip" hidden></div></div>`;
+}
+function htmlMio(d, filasCrudas, propio) {
+  const filas = (filasCrudas || []).map(a => ({ dia: a[0], h: a[1], mun: a[2], res: a[3], con: a[4], dur: a[5], tar: a[6] }));
+  const { p_desde, p_hasta } = rangoTablero();
+  const rango = filas.filter(r => r.dia >= p_desde && r.dia <= p_hasta), R = agg(rango);
+  const t = avanceTiempo(d), frac = t ? t.frac : null;
+  const efTot = d.efectivas_total || 0;
+  const muns = (d.municipios || []).map(m => {
+    const it = filas.filter(r => r.mun === m.municipio).length;
+    return { ...m, intentos: it, est: estadoMun(m.efectivas, m.meta, frac, it) };
+  });
+  const meta = muns.reduce((a, m) => a + (m.meta || 0), 0), efMuns = muns.reduce((a, m) => a + m.efectivas, 0);
+  const esperado = meta && frac != null ? Math.round(meta * frac) : null, dif = esperado != null ? efMuns - esperado : null;
+  const ritmo = meta && d.dias_restantes ? Math.ceil(Math.max(0, meta - efMuns) / d.dias_restantes) : (meta ? Math.max(0, meta - efMuns) : null);
+  const c = d.casos || {}, totC = (c.pendientes || 0) + (c.en_gestion || 0) + (c.efectivas || 0) + (c.cerrados || 0);
+  const tu = propio ? 'Usted' : 'Esta persona', su = propio ? 'su' : 'su';
+  const vacio = !filas.length;
+  const porDia = {}; filas.forEach(r => { if (r.res === 'efectiva') porDia[r.dia] = (porDia[r.dia] || 0) + 1; });
+  const segs = [['Efectivas', c.efectivas, '#12867a'], ['En gestión', c.en_gestion, '#8fd1c6'], ['Sin llamar', c.pendientes, '#dde3ea'], ['Cerrados', c.cerrados, '#9aa8b6']];
+  const sinTip = h => h.replace(/<br><i>Toque para filtrar<\/i>/g, '').replace(/&lt;br&gt;&lt;i&gt;Toque para filtrar&lt;\/i&gt;/g, '');
+  return `${vacio ? `<div class="aviso-vacio"><b>${propio ? 'Aún no tiene llamadas registradas.' : 'Esta persona aún no tiene llamadas registradas.'}</b> Cuando ${propio ? 'empiece' : 'empiece'}, aquí ${propio ? 'verá' : 'se verá'} el avance, lo ganado y a qué horas contesta más la gente. ${propio ? 'Para comenzar, entre a «Llamar» y toque «Tomar siguiente caso».' : ''}</div>` : ''}
+    <div class="g-fila g-kpis">
+      <section class="panel c-ganado"><h3>${propio ? 'Lo que lleva ganado' : 'Ganado a la fecha'} ${i_('ganado')}</h3>
+        <div class="cifra"><b class="din">$${num(d.ganado_total)}</b></div>
+        <p class="nota">${num(efTot)} efectivas × ${d.tarifa != null ? '$' + num(d.tarifa) : '<span class="error">sin tarifa</span>'}</p></section>
+      <section class="panel c-meta"><h3>${propio ? 'Mi meta' : 'Su meta'} ${chip('Todo el campo')}</h3>
+        ${meta ? `<div class="cifra"><b>${num(efMuns)}</b> <span>de ${num(meta)} efectivas</span><em>${pct(efMuns, meta)}</em></div>
+        <div class="barra-avance"><i style="width:${Math.min(100, efMuns / meta * 100)}%"></i>${esperado != null ? `<b class="marca" style="left:${Math.min(100, frac * 100)}%"></b>` : ''}</div>
+        <p class="nota">${dif == null ? '' : dif >= 0 ? `<span class="bien">▲ Va al día</span>: lo esperado a hoy es ${num(esperado)}` : `Lo esperado a hoy es <b>${num(esperado)}</b>; faltan <b>${num(-dif)}</b> para ponerse al día`}</p>`
+        : '<p class="nota">Aún no tiene municipios asignados. El supervisor se los asigna.</p>'}</section>
+      <section class="panel"><h3>Ritmo ${i_('ritmo')}</h3>
+        <div class="cifra"><b>${ritmo ?? '—'}</b><span>efectivas por día<br>para cumplir</span></div>
+        <p class="nota">Quedan <b>${d.dias_restantes ?? '—'}</b> días de campo</p></section>
+      <section class="panel"><h3>Contacto ${i_('contacto')}</h3>
+        <div class="cifra"><b>${pct(R.contestadas, R.intentos)}</b><span>contesta</span></div>
+        <p class="nota"><b>${num(R.contestadas)}</b> de ${num(R.intentos)} intentos, en el rango</p></section>
+      <section class="panel"><h3>Efectividad ${i_('efectividad')}</h3>
+        <div class="cifra"><b>${pct(R.efectivas, R.contestadas)}</b><span>de las contestadas</span></div>
+        <p class="nota"><b>${num(R.efectivas)}</b> efectivas · rechazo ${pct(R.rechazos, R.contestadas)}, en el rango</p></section>
+    </div>
+    <div class="g-fila g-mapa">
+      <section class="panel p-mapa"><h3>${propio ? 'Mis municipios' : 'Sus municipios'} ${chip('Todo el campo')}</h3><p class="nota">En color, los asignados, según su avance frente a lo esperado a hoy. Pase el cursor para ver el detalle.</p>
+        ${mapaPropio(muns)}</section>
+      <div class="col-der">
+        <section class="panel"><h3>Avance acumulado ${chip('Todo el campo')}</h3><p class="nota">Efectivas día a día frente al ritmo que lleva a ${propio ? 'su' : 'la'} meta.</p>${meta ? curvaAvance(Object.entries(porDia), t, meta, true) : '<p class="nota">Aparece cuando tenga municipios asignados.</p>'}</section>
+        <section class="panel"><h3>Cumplimiento por municipio</h3><p class="nota">Efectivas frente a la meta de cada municipio. La raya naranja es lo esperado a hoy.</p>
+          ${muns.length ? `<ul class="atencion mios">${muns.map(m => `<li><span>${esc(m.municipio)}<small>${num(m.pendientes)} contactos sin llamar</small></span><span class="mbar"><i style="width:${m.meta ? Math.min(100, m.efectivas / m.meta * 100) : 0}%"></i>${frac != null ? `<b style="left:${frac * 100}%"></b>` : ''}</span><span class="v">${num(m.efectivas)}/${num(m.meta)}</span>${pill(m.est)}</li>`).join('')}</ul>` : '<p class="nota">Sin municipios asignados.</p>'}
+        </section>
+        <section class="panel"><h3>${propio ? 'Mis casos' : 'Sus casos'}</h3><p class="nota">${num(c.asignados)} casos asignados.</p>
+          ${totC ? `<div class="barra-seg">${segs.filter(s => s[1]).map(s => `<i style="flex:${s[1]};background:${s[2]}" title="${s[0]}: ${num(s[1])}"></i>`).join('')}</div>
+          <ul class="ley-seg">${segs.map(s => `<li><i style="background:${s[2]}"></i>${s[0]}<b>${num(s[1] || 0)}</b></li>`).join('')}</ul>` : '<p class="nota">Aún no tiene casos asignados.</p>'}
+        </section>
+      </div>
+    </div>
+    <section class="panel g-flujo"><h3>Flujo de ${propio ? 'mis' : 'sus'} llamadas ${chip('Rango')}</h3><p class="nota">Qué pasa con cada número marcado; el grosor es la cantidad de intentos.</p>${vacio ? '<p class="nota">Aparecerá con las primeras llamadas.</p>' : sinTip(flujoLlamadas(R))}</section>
+    <section class="panel g-calor"><h3>Cuándo ${propio ? 'me' : 'le'} contestan ${chip('Rango')}</h3><p class="nota">Porcentaje de intentos contestados por día y hora. Más oscuro: contestan más.</p>${vacio ? '<p class="nota">Aparecerá con las primeras llamadas.</p>' : sinTip(calorHoras(rango)).replace(/ data-f-hora="[^"]*" data-f-dia="[^"]*"/g, '')}</section>
+    <p class="nota">Duración media de una efectiva: <b>${fmtDur(R.dur_efectiva) || '—'}</b></p>`;
+}
+// Meta de fecha del campo (enc_parametros), para el tablero de cada persona
+async function paramsCampo() {
+  if (!S.paramCampo) {
+    const { data } = await sb.from('enc_parametros').select('clave,valor');
+    const p = Object.fromEntries((data || []).map(x => [x.clave, x.valor]));
+    S.paramCampo = { fecha_fin: p.fecha_fin || null, festivos: p.festivos || [], trabaja_domingos: !!p.trabaja_domingos };
+  }
+  const q = S.paramCampo;
+  return { ...q, dias_restantes: q.fecha_fin ? diasHabiles(hoyBogota(), q.fecha_fin, q.festivos, q.trabaja_domingos).length : null };
+}
+function activarTips(raiz) {
+  raiz.querySelectorAll('[data-tip-caja]').forEach(caja => {
+    const tip = caja.querySelector('.mapa-tip'); if (!tip) return;
+    caja.querySelectorAll('[data-tip]').forEach(el => {
+      el.onmousemove = e => { const r = caja.getBoundingClientRect(); tip.innerHTML = el.dataset.tip; tip.hidden = false;
+        tip.style.left = Math.max(0, Math.min(r.width - 200, e.clientX - r.left + 14)) + 'px'; tip.style.top = (e.clientY - r.top + 14) + 'px'; el.classList.add('sel'); };
+      el.onmouseleave = () => { tip.hidden = true; el.classList.remove('sel'); };
+    });
+  });
+}
+
 async function abrirPersona(id, nombre) {
   $('per-titulo').textContent = nombre;
   $('per-contenido').innerHTML = '<p>Cargando…</p>';
   $('dlg-persona').showModal();
-  const { data, error } = await sb.rpc('enc_tablero_mio', { ...rangoTablero(), p_enc: id });
-  $('per-contenido').innerHTML = error ? `<p class="error">${esc(error.message)}</p>` : `<p class="tab-act">${horaAct(data.actualizado)}</p>` + htmlPersona(data, false);
+  const [res, filas] = await Promise.all([sb.rpc('enc_tablero_mio', { ...rangoTablero(), p_enc: id }), sb.rpc('enc_tablero_mis_filas', { p_enc: id })]);
+  const err = res.error || filas.error;
+  $('per-contenido').innerHTML = err ? `<p class="error">${esc(err.message)}</p>` : `<p class="tab-act">${horaAct(res.data.actualizado)}</p>` + htmlMio({ ...res.data, ...(await paramsCampo()) }, filas.data, false);
+  activarTips($('per-contenido'));
 }
 $('per-cerrar').onclick = () => $('dlg-persona').close();
 
@@ -1483,5 +1578,6 @@ async function guardarParametros() {
   const filas = [{ clave: 'meta_total', valor: Number($('meta-total').value) }, { clave: 'fecha_fin', valor: $('meta-fin').value }, { clave: 'festivos', valor: fest }];
   const { error } = await sb.from('enc_parametros').upsert(filas.map(f => ({ ...f, actualizado: new Date().toISOString() })));
   if (error) return alert(error.message);
+  S.paramCampo = null;
   cargarTablero();
 }
