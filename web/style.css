@@ -372,3 +372,28 @@ svg.spark circle { fill:#12867a; }
 .g-dos .tabla-mun { max-height:400px; }
 .g-dos { align-items:start; }
 .g-munis { margin-bottom:1rem; } .g-munis .tabla-mun { max-height:420px; }
+
+/* ===== v5: filtros cruzados ===== */
+.barra-filtros { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; background:#fff; border:1px solid #dbe4ee; border-left:4px solid #e8833a; border-radius:10px; padding:.55rem .8rem; margin-bottom:1rem; position:sticky; top:62px; z-index:4; box-shadow:0 4px 14px rgba(11,40,70,.08); }
+.barra-filtros > span { font-size:.8rem; color:#5b6b7b; font-weight:600; }
+.filtro-activo { background:#e0f2ef; color:#0f5f57; border:1px solid #b5e0d8; border-radius:999px; padding:.25rem .75rem; font-size:.85rem; font-weight:600; }
+.filtro-activo b { margin-left:.3rem; font-size:.75rem; }
+.filtro-activo:hover { background:#c9e9e3; }
+.volver-general { margin-left:auto; background:#14273D; color:#fff; border:0; border-radius:8px; padding:.35rem .9rem; font-weight:600; }
+.pista-filtro { font-size:.78rem; color:#7b8a99; margin:-.4rem 0 .8rem; }
+[data-f-mun], [data-f-enc], [data-f-flujo], [data-f-hora] { cursor:pointer; }
+svg.mapa .muns path.tenue { opacity:.35; }
+svg.mapa .muns path.activo { stroke:#14273D; stroke-width:2.4; }
+svg.sankey .flujo.tenue { opacity:.25; }
+svg.sankey .flujo.activo { opacity:1; stroke:#14273D; stroke-width:1; }
+table.calor td.tenue { opacity:.35; }
+table.calor td.activo { outline:2.5px solid #14273D; outline-offset:-1px; }
+.tabla-tab tr.activo td { background:#e0f2ef; font-weight:600; }
+.tabla-tab tr.tenue td { opacity:.55; }
+.tabla-tab tbody tr[data-f-mun]:hover td, .tabla-tab tbody tr[data-f-enc]:hover td { background:#f3f7fa; }
+.atencion li { cursor:pointer; border-radius:6px; padding:.1rem .2rem; }
+.atencion li:hover, .atencion li.activo { background:#f3f7fa; }
+.ver-persona { font-size:.78rem; padding:.2rem .55rem; border-radius:6px; background:#fff; color:#14273D; border:1px solid #dbe4ee; white-space:nowrap; }
+.sin-linea::before { display:none !important; }
+.sin-linea { color:#7b8a99; }
+svg.sankey .flujo.nc.activo, svg.sankey .flujo.ot.activo { fill:#9aa8b6; }
