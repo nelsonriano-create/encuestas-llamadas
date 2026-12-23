@@ -231,25 +231,7 @@ dialog#dlg-persona { width:min(1100px,96vw); max-height:92vh; overflow:auto; bac
 header .logo-app { height:42px; }
 
 /* ===== v3: menú lateral y tablero del supervisor ===== */
-header nav button { display:inline-flex; align-items:center; gap:.5em; }
-header .ico { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; flex:none; }
-.lado-pie { display:contents; }
-@media (min-width: 1000px) {
-  #app { padding-left:232px; }
-  #app > header { position:fixed; left:0; top:0; bottom:0; width:232px; flex-direction:column; align-items:stretch; flex-wrap:nowrap; gap:0;
-    padding:1.1rem .8rem 1rem; border-bottom:0; overflow-y:auto; z-index:20;
-    background: url(flujos.svg) center 120% / 160% auto no-repeat, linear-gradient(180deg, #071d33 0%, #0b2c4d 70%, #0f3b62 100%); }
-  #app > header .logo-app { height:auto; width:176px; margin:0 .4rem 1.4rem; }
-  header nav { flex-direction:column; flex:1; gap:.2rem; flex-wrap:nowrap; }
-  header nav button { width:100%; text-align:left; padding:.62em .8em; border-radius:9px; color:#c9d8e8; font-size:.95rem; }
-  header nav button:hover { background:rgba(255,255,255,.07); color:#fff; }
-  header nav button.activa { background:#0072CE; color:#fff; box-shadow:0 4px 14px rgba(0,114,206,.35); }
-  .lado-pie { display:flex; flex-direction:column; gap:.35rem; border-top:1px solid rgba(255,255,255,.12); padding:.9rem .5rem 0; margin-top:1rem; font-size:.85rem; }
-  .lado-pie #usuario-nombre { font-weight:700; color:#fff; }
-  .lado-pie button.enlace { text-align:left; padding:0; color:#c9d8e8; text-decoration:none; }
-  .lado-pie button.enlace:hover { color:#fff; text-decoration:underline; }
-  #app > main.vista { max-width:1480px; }
-}
+
 .chip { display:inline-block; font-size:.66rem; font-weight:600; letter-spacing:.03em; color:#4a5a6a; background:#eef2f6; border-radius:999px; padding:.12rem .5rem; vertical-align:middle; margin-left:.3rem; text-transform:uppercase; }
 .pill { display:inline-flex; align-items:center; gap:.35rem; font-size:.76rem; font-weight:700; border-radius:999px; padding:.18rem .6rem; white-space:nowrap; }
 .pill b { font-size:.7rem; }
@@ -309,13 +291,7 @@ svg.mapa .etq text { font:600 9.5px system-ui, sans-serif; fill:#14273d; text-an
 @media (max-width: 1280px) { .g-kpis { grid-template-columns: repeat(3, 1fr); } .g-kpis .c-meta { grid-column: span 2; } }
 @media (max-width: 1000px) { .g-mapa { grid-template-columns:1fr; } }
 @media (max-width: 760px) { .g-kpis, .g-dos { grid-template-columns:1fr; } .g-kpis .c-meta { grid-column:auto; } }
-@media (max-width: 999px) {
-  #app > header { gap:.5rem .8rem; }
-  #app > header .logo-app { height:36px; }
-  header nav { order:3; flex:1 0 100%; flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
-  header nav button { white-space:nowrap; flex:none; }
-  .lado-pie > * { font-size:.82rem; }
-}
+
 
 /* ===== v4: tablero del supervisor, paleta sobria y gráficas variadas ===== */
 .g-kpis { grid-template-columns: 1.5fr 1fr 1fr 1fr 1fr; }

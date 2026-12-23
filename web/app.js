@@ -1087,7 +1087,7 @@ const AYUDA = {
   fallas: 'Fuera de servicio + número errado.',
   ritmo: 'Efectivas que faltan ÷ días de campo que quedan (sin domingos ni festivos).',
   pagos: 'Efectivas de casos ENC por la tarifa que tenía cada persona cuando la cerró. Igual que en Liquidación.',
-  semaforo: 'Cada municipio se compara con lo esperado a hoy: su cuota por la parte del campo que ya pasó. Al día: 90 % o más de lo esperado. En riesgo: 60 a 89 %. Atrasado: menos de 60 %. Por iniciar: todavía no se espera ninguna efectiva.',
+  semaforo: 'Cada municipio se compara con lo esperado a hoy: su cuota por la parte del campo que ya pasó. Al día: 90 % o más de lo esperado. En riesgo: 60 a 89 %. Atrasado: menos de 60 %. Por iniciar: todavía no se ha llamado en ese municipio o aún no se espera ninguna efectiva.',
   ganado: 'Sus efectivas por su tarifa. Es lo mismo que verá el supervisor en Liquidación.'
 };
 const i_ = k => `<span class="ayuda-i" title="${esc(AYUDA[k])}">?</span>`;
@@ -1198,8 +1198,9 @@ const ESTADOS = {
   inicio: { t: 'Por iniciar', i: '○', c: 'st-neutro', f: '#e4e9ee' }
 };
 const ORDEN_EST = ['cumplida', 'aldia', 'riesgo', 'atrasado', 'inicio'];
-function estadoMun(ef, cuota, frac) {
+function estadoMun(ef, cuota, frac, intentos) {
   if (!cuota) return 'inicio';
+  if (!ef && !intentos) return 'inicio'; // sin ninguna llamada todavía: no se marca en rojo
   if (ef >= cuota) return 'cumplida';
   const esp = cuota * (frac ?? 0);
   if (esp < 1) return ef > 0 ? 'aldia' : 'inicio';
@@ -1337,7 +1338,7 @@ function htmlGlobal(d, ex = {}) {
   const t = avanceTiempo(d), frac = t ? t.frac : null, esperado = frac != null ? Math.round(meta * frac) : null;
   const promedio = t && t.transcurridos >= 0.5 ? (ef / t.transcurridos) : null;
   const fFin = d.fecha_fin ? new Date(d.fecha_fin + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'short' }) : '—';
-  const est = (d.municipios || []).filter(m => m.cuota || m.efectivas).map(m => ({ ...m, est: estadoMun(m.efectivas, m.cuota, frac) }));
+  const est = (d.municipios || []).filter(m => m.cuota || m.efectivas).map(m => ({ ...m, est: estadoMun(m.efectivas, m.cuota, frac, m.intentos) }));
   const cuenta = k => est.filter(m => m.est === k).length;
   const encs = d.encuestadores || [];
   const pagoRango = encs.reduce((a, e) => a + Number(e.pagos || 0), 0);
