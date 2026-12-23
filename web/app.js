@@ -1135,11 +1135,12 @@ async function cargarTablero() {
   if (!S.perfil) return;
   const r = rangoTablero(), sup = S.perfil.rol === 'supervisor';
   $('tab-titulo').textContent = sup ? 'Desempeño del campo' : 'Mi desempeño';
-  const { data, error } = sup ? await sb.rpc('enc_tablero_global', r) : await sb.rpc('enc_tablero_mio', r);
+  const [res, extra] = await Promise.all([sup ? sb.rpc('enc_tablero_global', r) : sb.rpc('enc_tablero_mio', r), sup ? sb.rpc('enc_tablero_extra', r) : Promise.resolve({ data: {} })]);
+  const { data, error } = res;
   if (error) { $('tab-contenido').innerHTML = `<p class="error">${esc(error.message)}</p>`; return; }
   $('tab-actualizado').textContent = horaAct(data.actualizado);
   $('tab-contenido').innerHTML = (window.TABLERO_EJEMPLO ? '<div class="ejemplo-banda">DATOS DE EJEMPLO para ver el diseño. No son cifras reales.</div>' : '') +
-    (sup ? htmlGlobal(data) : htmlPersona(data, true));
+    (sup ? htmlGlobal(data, extra.data || {}) : htmlPersona(data, true));
   if (sup) $('tab-contenido').querySelectorAll('[data-persona]').forEach(tr => tr.onclick = () => abrirPersona(tr.dataset.persona, tr.dataset.nombre));
   if (sup && $('meta-guardar')) $('meta-guardar').onclick = guardarParametros;
   if (sup) activarMapa($('tab-contenido'));
@@ -1168,8 +1169,9 @@ function htmlPersona(d, propio) {
     <div class="panel"><h3>Por día</h3>${graficaDias(d.por_dia || [], ['intentos', 'contestadas', 'efectivas'])}</div>`;
 }
 
-// ---------- Tablero global del supervisor (v3) ----------
-const INICIO_CAMPO = '2026-12-22';
+// ---------- Tablero global del supervisor (v4) ----------
+const INICIO_CAMPO = '2026-12-23'; // arranque del campo con los encuestadores; lo del piloto (22-dic) cuenta en el primer día
+const PAL = { navy: '#14273D', teal: '#12867a', tealClaro: '#8fd1c6', naranja: '#e8833a', gris: '#c9d3dd', grisClaro: '#eef2f6', rojo: '#d64545', texto2: '#5b6b7b' };
 function diasHabiles(desde, hasta, festivos, domingos) {
   const out = [], f = new Set(festivos || []);
   for (let d = new Date(desde + 'T12:00:00'); d <= new Date(hasta + 'T12:00:00'); d.setDate(d.getDate() + 1)) {
@@ -1178,22 +1180,24 @@ function diasHabiles(desde, hasta, festivos, domingos) {
   }
   return out;
 }
+const horaBogota = () => Number(new Date().toLocaleString('en-US', { timeZone: 'America/Bogota', hour: 'numeric', hour12: false }));
 // Fracción del campo transcurrida (0–1): días hábiles cumplidos + la parte de hoy entre 8 a. m. y 6 p. m.
 function avanceTiempo(d) {
   if (!d.fecha_fin) return null;
   const dias = diasHabiles(d.fecha_inicio || INICIO_CAMPO, d.fecha_fin, d.festivos, d.trabaja_domingos);
   if (!dias.length) return null;
-  const hoy = hoyBogota(), h = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Bogota', hour: 'numeric', hour12: false }));
-  const antes = dias.filter(x => x < hoy).length, hoyHabil = dias.includes(hoy) ? Math.min(1, Math.max(0, (h - 8) / 10)) : 0;
-  return { frac: Math.min(1, (antes + hoyHabil) / dias.length), total: dias.length, transcurridos: antes + hoyHabil };
+  const hoy = hoyBogota();
+  const antes = dias.filter(x => x < hoy).length, hoyHabil = dias.includes(hoy) ? Math.min(1, Math.max(0, (horaBogota() - 8) / 10)) : 0;
+  return { dias, frac: Math.min(1, (antes + hoyHabil) / dias.length), total: dias.length, transcurridos: antes + hoyHabil };
 }
 const ESTADOS = {
-  cumplida: { t: 'Cumplida', i: '✔', c: 'st-ok' },
-  aldia: { t: 'Al día', i: '●', c: 'st-ok' },
-  riesgo: { t: 'En riesgo', i: '▲', c: 'st-warn' },
-  atrasado: { t: 'Atrasado', i: '■', c: 'st-crit' },
-  inicio: { t: 'Por iniciar', i: '○', c: 'st-neutro' }
+  cumplida: { t: 'Cumplida', i: '✔', c: 'st-ok', f: '#0f6f66' },
+  aldia: { t: 'Al día', i: '●', c: 'st-ok', f: '#86cdc1' },
+  riesgo: { t: 'En riesgo', i: '▲', c: 'st-warn', f: '#f5bd8a' },
+  atrasado: { t: 'Atrasado', i: '■', c: 'st-crit', f: '#ec9a9a' },
+  inicio: { t: 'Por iniciar', i: '○', c: 'st-neutro', f: '#e4e9ee' }
 };
+const ORDEN_EST = ['cumplida', 'aldia', 'riesgo', 'atrasado', 'inicio'];
 function estadoMun(ef, cuota, frac) {
   if (!cuota) return 'inicio';
   if (ef >= cuota) return 'cumplida';
@@ -1204,98 +1208,192 @@ function estadoMun(ef, cuota, frac) {
 }
 const pill = k => `<span class="pill ${ESTADOS[k].c}"><b aria-hidden="true">${ESTADOS[k].i}</b>${ESTADOS[k].t}</span>`;
 const chip = t => `<span class="chip">${t}</span>`;
-const COLOR_EST = { cumplida: '#2f9e62', aldia: '#9ad9b1', riesgo: '#f5cd6b', atrasado: '#ee9a9a', inicio: '#e3e8ee' };
-function mapaMunicipios(muns, frac) {
-  const por = Object.fromEntries(muns.map(m => [m.municipio, m]));
-  const M = MAPA.municipios, pad = 12;
+const fDia = s => s.slice(8, 10) + '/' + s.slice(5, 7);
+const corto = n => n.replace('San Vicente Ferrer', 'San Vicente').replace('Carmen de Viboral', 'El Carmen');
+
+function mapaMunicipios(est) {
+  const por = Object.fromEntries(est.map(m => [m.municipio, m]));
+  const M = MAPA.municipios, pad = 8;
   const formas = Object.entries(M).map(([n, g]) => {
-    const m = por[n] || { efectivas: 0, cuota: 0, intentos: 0 };
-    return `<path d="${g.d}" fill="${COLOR_EST[estadoMun(m.efectivas, m.cuota, frac)]}" data-mun="${esc(n)}" data-ef="${m.efectivas}" data-cuota="${m.cuota || 0}" data-int="${m.intentos || 0}" data-est="${estadoMun(m.efectivas, m.cuota, frac)}"/>`;
+    const m = por[n] || { efectivas: 0, cuota: 0, intentos: 0, est: 'inicio' };
+    return `<path d="${g.d}" fill="${ESTADOS[m.est].f}" data-mun="${esc(n)}" data-ef="${m.efectivas}" data-cuota="${m.cuota || 0}" data-int="${m.intentos || 0}" data-est="${m.est}"/>`;
   }).join('');
-  const etiquetas = Object.entries(M).filter(([, g]) => g.a > 2400).map(([n, g]) => `<text x="${g.x}" y="${g.y + 3}">${esc(n.replace('San Vicente Ferrer', 'San Vicente').replace('Carmen de Viboral', 'El Carmen'))}</text>`).join('');
-  return `<div class="mapa-caja"><svg class="mapa" viewBox="${-pad} ${-pad} ${MAPA.w + 2 * pad} ${MAPA.h + 2 * pad}" role="img" aria-label="Mapa de los 26 municipios de CORNARE coloreado por avance de la cuota">
+  const etiquetas = Object.entries(M).map(([n, g]) => `<text x="${g.x}" y="${g.y + 3}" class="${g.a < 2500 ? 'peq' : ''}">${esc(corto(n))}</text>`).join('');
+  return `<div class="mapa-caja"><svg class="mapa" viewBox="${-pad} ${-pad} ${MAPA.w + 2 * pad} ${MAPA.h + 2 * pad}" role="img" aria-label="Mapa de los 26 municipios de CORNARE por estado de su cuota">
       <g class="vecinos">${MAPA.vecinos.map(d => `<path d="${d}"/>`).join('')}</g><g class="muns">${formas}</g><g class="etq">${etiquetas}</g></svg>
-    <div class="mapa-tip" hidden></div></div>
-    <div class="mapa-ley">${['cumplida', 'aldia', 'riesgo', 'atrasado', 'inicio'].map(k => `<span><i style="background:${COLOR_EST[k]}"></i>${ESTADOS[k].t}</span>`).join('')}</div>
-    <p class="fuente">Límites: DANE, cartografía municipal. Pase el cursor por un municipio para ver el detalle.</p>`;
+    <div class="mapa-tip" hidden></div></div>`;
 }
 function activarMapa(raiz) {
-  const caja = raiz.querySelector('.mapa-caja'); if (!caja) return;
-  const tip = caja.querySelector('.mapa-tip');
-  caja.querySelectorAll('.muns path').forEach(p => {
-    p.onmousemove = e => {
-      const r = caja.getBoundingClientRect(), x = p.dataset;
-      tip.innerHTML = `<b>${esc(x.mun)}</b><br>${num(x.ef)} de ${num(x.cuota)} efectivas (${pct(+x.ef, +x.cuota)})<br>${num(x.int)} intentos · ${ESTADOS[x.est].t}`;
-      tip.hidden = false;
-      tip.style.left = Math.min(r.width - 190, e.clientX - r.left + 14) + 'px'; tip.style.top = (e.clientY - r.top + 14) + 'px';
-      caja.querySelectorAll('.muns path.sel').forEach(q => q.classList.remove('sel')); p.classList.add('sel');
-    };
-    p.onmouseleave = () => { tip.hidden = true; p.classList.remove('sel'); };
+  raiz.querySelectorAll('[data-tip-caja]').forEach(caja => {
+    const tip = caja.querySelector('.mapa-tip'); if (!tip) return;
+    caja.querySelectorAll('[data-tip]').forEach(el => {
+      el.onmousemove = e => {
+        const r = caja.getBoundingClientRect();
+        tip.innerHTML = el.dataset.tip; tip.hidden = false;
+        tip.style.left = Math.max(0, Math.min(r.width - 200, e.clientX - r.left + 14)) + 'px'; tip.style.top = (e.clientY - r.top + 14) + 'px';
+        el.classList.add('sel');
+      };
+      el.onmouseleave = () => { tip.hidden = true; el.classList.remove('sel'); };
+    });
   });
 }
-function htmlGlobal(d) {
+// Curva de avance acumulado frente a la línea de lo esperado
+function curvaAvance(acum, t, meta) {
+  if (!t) return '<p class="nota">Defina la fecha final del campo.</p>';
+  const W = 520, H = 230, pl = 36, pr = 64, pt = 14, pb = 26, n = t.dias.length;
+  const x = i => pl + (W - pl - pr) * (i / n), y = v => pt + (H - pt - pb) * (1 - v / meta);
+  // Cada efectiva cuenta en su día; las de un domingo o festivo se suman al día hábil siguiente.
+  const hoy = hoyBogota(), porDia = {};
+  (acum || []).forEach(a => { const dd = t.dias.find(x => x >= a.dia) || t.dias[n - 1]; porDia[dd] = (porDia[dd] || 0) + Number(a.efectivas); });
+  let s = 0; const pts = [[x(0), y(0)]];
+  t.dias.forEach((dd, i) => {
+    if (dd > hoy) return;
+    s += porDia[dd] || 0;
+    pts.push([x(dd === hoy ? i + Math.max(0.15, Math.min(1, (horaBogota() - 8) / 10)) : i + 1), y(s)]);
+  });
+  const ult = pts[pts.length - 1], area = `M${pts.map(p => p.join(',')).join('L')}L${ult[0]},${y(0)}L${x(0)},${y(0)}Z`;
+  const ejeY = [0, meta / 2, meta].map(v => `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" class="g"/><text x="${pl - 6}" y="${y(v) + 4}" text-anchor="end">${num(v)}</text>`).join('');
+  const marcas = t.dias.map((dd, i) => (i % Math.ceil(n / 6) === 0 || i === n - 1) ? `<text x="${x(i + 0.5)}" y="${H - 8}" text-anchor="middle">${fDia(dd)}</text>` : '').join('');
+  const esperadoHoy = Math.round(meta * t.frac);
+  return `<svg class="curva" viewBox="0 0 ${W} ${H}" role="img" aria-label="Efectivas acumuladas frente a lo esperado">
+      ${ejeY}${marcas}
+      <line x1="${x(0)}" y1="${y(0)}" x2="${x(n)}" y2="${y(meta)}" class="esperado"/>
+      <text x="${x(n) + 6}" y="${y(meta) + 4}" class="et-esp">Meta ${num(meta)}</text>
+      <path d="${area}" class="logrado-area"/><polyline points="${pts.map(p => p.join(',')).join(' ')}" class="logrado"/>
+      <circle cx="${ult[0]}" cy="${ult[1]}" r="4.5" class="punto"/>
+      <text x="${pl + 10}" y="${pt + 14}" class="et-log">Hoy: ${num(s)} logradas</text>
+      <text x="${pl + 10}" y="${pt + 30}" class="et-esp2">${num(esperadoHoy)} esperadas a esta hora</text>
+    </svg>
+    <div class="leyenda-linea"><span class="l-log">Logrado, acumulado</span><span class="l-esp">Ritmo esperado hasta el ${fDia(t.dias[n - 1])}</span></div>`;
+}
+// Flujo de las llamadas (diagrama de Sankey, de izquierda a derecha)
+function flujoLlamadas(d) {
+  const I = d.intentos || 0;
+  if (!I) return '<p class="nota">Aún no hay llamadas en el rango.</p>';
+  const C = d.contestadas || 0, E = d.efectivas || 0, R = d.rechazos || 0, otrasC = Math.max(0, C - E - R);
+  const sin = [['No contesta', d.no_contesta], ['Buzón / apagado', d.buzon], ['Ocupado', d.ocupado], ['Fuera de servicio', d.fuera_servicio], ['Número errado', d.numero_errado]].map(([n, v]) => [n, v || 0]);
+  const sumSin = sin.reduce((a, x) => a + x[1], 0), otrasN = Math.max(0, I - C - sumSin);
+  if (otrasN) sin.push(['Otros sin contacto', otrasN]);
+  const W = 1000, H = 300, nw = 12, gap = 10, top = 8, x0 = 150, x1 = 520, x2 = 800;
+  const k = (H - top * 2 - gap) / I; // altura por intento
+  const hMin = v => Math.max(v ? 2 : 0, v * k);
+  // Nodos
+  const yI = top, hI = Math.max(2, I * k);
+  const hC = hMin(C), hN = hMin(I - C);
+  const yC = top, yN = top + hC + gap;
+  const destC = [['Efectivas', E, 'ef'], ['Rechazos', R, 're'], ['Otras (rellamar, incompleta, no es la persona)', otrasC, 'ot']].filter(x => x[1]);
+  const destN = sin.filter(x => x[1]).sort((a, b) => b[1] - a[1]);
+  const altoDer = destC.reduce((a, x) => a + hMin(x[1]), 0) + destN.reduce((a, x) => a + hMin(x[1]), 0);
+  const gapD = Math.max(4, Math.min(14, (H - top * 2 - altoDer) / Math.max(1, destC.length + destN.length - 1)));
+  let yy = top; const nodosD = [];
+  destC.forEach(x => { nodosD.push({ n: x[0], v: x[1], c: x[2], de: 'C', y: yy, h: hMin(x[1]) }); yy += hMin(x[1]) + gapD; });
+  yy += gapD * 0.6;
+  destN.forEach(x => { nodosD.push({ n: x[0], v: x[1], c: 'nc', de: 'N', y: yy, h: hMin(x[1]) }); yy += hMin(x[1]) + gapD; });
+  const banda = (xa, ya, ha, xb, yb, hb, cls, tip) => { const m = (xa + xb) / 2;
+    return `<path class="flujo ${cls}" data-tip="${esc(tip)}" d="M${xa},${ya}C${m},${ya} ${m},${yb} ${xb},${yb}L${xb},${yb + hb}C${m},${yb + hb} ${m},${ya + ha} ${xa},${ya + ha}Z"/>`; };
+  let out = '';
+  out += banda(x0 + nw, yI, hC, x1, yC, hC, 'co', `<b>Contestadas</b><br>${num(C)} de ${num(I)} intentos (${pct(C, I)})`);
+  out += banda(x0 + nw, yI + hC, hN, x1, yN, hN, 'nc', `<b>Sin contacto</b><br>${num(I - C)} de ${num(I)} intentos (${pct(I - C, I)})`);
+  let oC = 0, oN = 0;
+  nodosD.forEach(nd => {
+    if (nd.de === 'C') { out += banda(x1 + nw, yC + oC, nd.h, x2, nd.y, nd.h, nd.c, `<b>${esc(nd.n)}</b><br>${num(nd.v)} · ${pct(nd.v, C)} de las contestadas`); oC += nd.h; }
+    else { out += banda(x1 + nw, yN + oN, nd.h, x2, nd.y, nd.h, 'nc', `<b>${esc(nd.n)}</b><br>${num(nd.v)} · ${pct(nd.v, I)} de los intentos`); oN += nd.h; }
+  });
+  const nodo = (x, y, h, cls) => `<rect x="${x}" y="${y}" width="${nw}" height="${Math.max(2, h)}" rx="2" class="nodo ${cls}"/>`;
+  out += nodo(x0, yI, hI, 'in') + nodo(x1, yC, hC, 'co') + (hN ? nodo(x1, yN, hN, 'nc') : '');
+  nodosD.forEach(nd => out += nodo(x2, nd.y, nd.h, nd.c));
+  const et = (x, y, t1, t2, anc = 'start', cls = '') => `<text x="${x}" y="${y}" text-anchor="${anc}" class="${cls}"><tspan class="n">${t1}</tspan>${t2 ? `<tspan class="v" dx="6">${t2}</tspan>` : ''}</text>`;
+  out += et(x0 - 10, yI + hI / 2 - 12, 'Intentos', '', 'end', 'grande') + `<text x="${x0 - 10}" y="${yI + hI / 2 + 18}" text-anchor="end" class="cifra-n">${num(I)}</text>`;
+  out += et(x1 - 10, Math.max(yC + 14, yC + hC / 2 + 4), 'Contestadas', `${num(C)} · ${pct(C, I)}`, 'end', 'medio');
+  if (hN) out += et(x1 - 10, yN + Math.max(14, hN / 2 + 4), 'Sin contacto', `${num(I - C)} · ${pct(I - C, I)}`, 'end', 'medio');
+  let yEt = -Infinity;
+  nodosD.forEach(nd => { const ye = Math.max(nd.y + nd.h / 2 + 4, yEt + 17); yEt = ye;
+    out += et(x2 + nw + 8, ye, esc(nd.n.replace(' (rellamar, incompleta, no es la persona)', '')), `${num(nd.v)}`, 'start', nd.c === 'ef' ? 'fuerte' : ''); });
+  return `<div class="mapa-caja" data-tip-caja><svg class="sankey" viewBox="0 0 ${W} ${Math.max(H, yy + top, yEt + 8)}" role="img" aria-label="Flujo de las llamadas: de los intentos a las efectivas">${out}</svg><div class="mapa-tip" hidden></div></div>`;
+}
+// Mapa de calor: tasa de contestación por día y hora
+function calorHoras(horas) {
+  if (!horas || !horas.length) return '<p class="nota">Aún no hay llamadas en el rango.</p>';
+  const dias = [...new Set(horas.map(h => h.dia))].sort().slice(-10);
+  const hs = []; for (let h = 7; h <= 20; h++) hs.push(h);
+  const idx = Object.fromEntries(horas.map(h => [h.dia + '|' + h.hora, h]));
+  const tot = hs.map(h => horas.filter(x => x.hora === h).reduce((a, x) => ({ i: a.i + x.intentos, c: a.c + x.contestadas }), { i: 0, c: 0 }));
+  const color = r => { const a = 0.12 + 0.88 * Math.min(1, r / 0.5); return `rgba(18,134,122,${a.toFixed(2)})`; };
+  const celda = (h, lab) => h && h.intentos ? `<td data-tip="${esc(`<b>${lab}, ${h.hora}:00</b><br>${num(h.contestadas)} de ${num(h.intentos)} contestadas (${pct(h.contestadas, h.intentos)})${h.efectivas !== undefined ? `<br>${num(h.efectivas)} efectivas` : ''}`)}" style="background:${color(h.contestadas / h.intentos)};color:${h.contestadas / h.intentos > 0.3 ? '#fff' : PAL.navy}">${Math.round(h.contestadas / h.intentos * 100)}</td>` : '<td class="vacia"></td>';
+  return `<div class="mapa-caja" data-tip-caja><div style="overflow-x:auto"><table class="calor"><thead><tr><th></th>${hs.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>
+      ${dias.map(dd => `<tr><th>${fDia(dd)}</th>${hs.map(h => celda(idx[dd + '|' + h], fDia(dd))).join('')}</tr>`).join('')}
+      <tr class="total"><th>Total</th>${hs.map((h, i) => celda(tot[i].i ? { hora: h, intentos: tot[i].i, contestadas: tot[i].c } : null, 'Todos los días')).join('')}</tr>
+    </tbody></table></div><div class="mapa-tip" hidden></div></div>
+    <div class="escala"><span>% que contesta</span><i></i><span>0</span><span>50 o más</span></div>`;
+}
+const sparkline = (serie) => {
+  if (!serie.length || !serie.some(v => v)) return '<span class="spark-vacia">—</span>';
+  const W = 90, H = 24, max = Math.max(1, ...serie), x = i => serie.length === 1 ? W / 2 : 2 + (W - 4) * i / (serie.length - 1), y = v => H - 3 - (H - 6) * v / max;
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" aria-hidden="true"><polyline points="${serie.map((v, i) => `${x(i)},${y(v)}`).join(' ')}"/><circle cx="${x(serie.length - 1)}" cy="${y(serie[serie.length - 1])}" r="2.5"/></svg>`;
+};
+function htmlGlobal(d, ex = {}) {
   const meta = d.meta_total || 800, ef = d.efectivas_total || 0, faltan = Math.max(0, meta - ef);
   const ritmo = d.dias_restantes ? Math.ceil(faltan / d.dias_restantes) : null;
   const t = avanceTiempo(d), frac = t ? t.frac : null, esperado = frac != null ? Math.round(meta * frac) : null;
   const promedio = t && t.transcurridos >= 0.5 ? (ef / t.transcurridos) : null;
-  const fFin = d.fecha_fin ? new Date(d.fecha_fin + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
-  const muns = (d.municipios || []).filter(m => m.cuota || m.efectivas);
-  const est = muns.map(m => ({ ...m, est: estadoMun(m.efectivas, m.cuota, frac) }));
+  const fFin = d.fecha_fin ? new Date(d.fecha_fin + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'short' }) : '—';
+  const est = (d.municipios || []).filter(m => m.cuota || m.efectivas).map(m => ({ ...m, est: estadoMun(m.efectivas, m.cuota, frac) }));
   const cuenta = k => est.filter(m => m.est === k).length;
-  const fallasMax = Math.max(1, d.no_contesta || 0, d.buzon || 0, d.ocupado || 0, d.fuera_servicio || 0, d.numero_errado || 0, d.rechazos || 0);
   const encs = d.encuestadores || [];
   const pagoRango = encs.reduce((a, e) => a + Number(e.pagos || 0), 0);
-  const barraMeta = `<div class="barra-avance" role="img" aria-label="${num(ef)} de ${num(meta)} efectivas">
-      <i style="width:${Math.min(100, ef / meta * 100)}%"></i>${esperado != null ? `<b class="marca" style="left:${Math.min(100, esperado / meta * 100)}%" title="Esperado a hoy: ${num(esperado)}"></b>` : ''}</div>`;
+  const { p_desde, p_hasta } = rangoTablero();
+  const diasRango = diasHabiles(p_desde, p_hasta, d.festivos, true).slice(-14);
+  const serieEnc = id => diasRango.map(dd => ((ex.enc_dias || []).find(x => x.encuestador === id && x.dia === dd) || {}).efectivas || 0);
+  const dif = esperado != null ? ef - esperado : null;
+  const mapaEst = est.map(m => ({ ...m }));
+  const tipMun = m => `<b>${esc(m.municipio)}</b><br>${num(m.efectivas)} de ${num(m.cuota)} efectivas (${pct(m.efectivas, m.cuota)})<br>${num(m.intentos)} intentos · ${ESTADOS[m.est].t}`;
+  let mapa = mapaMunicipios(mapaEst).replace(/data-mun="([^"]+)"/g, (s0, n) => { const m = mapaEst.find(x => x.municipio === n.replace(/&amp;/g, '&')) || { municipio: n, efectivas: 0, cuota: 0, intentos: 0, est: 'inicio' }; return `${s0} data-tip="${esc(tipMun(m))}"`; }).replace('<div class="mapa-caja">', '<div class="mapa-caja" data-tip-caja>');
   return `<div class="g-fila g-kpis">
       <section class="panel c-meta"><h3>Avance de la meta ${chip('Todo el campo')}</h3>
         <div class="cifra"><b>${num(ef)}</b> <span>de ${num(meta)} efectivas</span><em>${pct(ef, meta)}</em></div>
-        ${barraMeta}
-        <p class="nota">${esperado != null ? `La marca indica lo esperado a hoy: <b>${num(esperado)}</b>. ` : ''}Faltan <b>${num(faltan)}</b> · último día: <b>${fFin}</b></p></section>
-      <section class="panel c-ritmo"><h3>Ritmo ${i_('ritmo')}</h3>
-        <div class="cifra"><b>${ritmo ?? '—'}</b> <span>efectivas por día<br>para cumplir</span></div>
-        <p class="nota">Ritmo actual: <b>${promedio == null ? '—' : promedio.toFixed(1).replace('.', ',')}</b> por día · quedan <b>${d.dias_restantes ?? '—'}</b> días de campo (sin domingos ni festivos)</p></section>
-      <section class="panel c-gestion"><h3>Gestión ${chip('Rango')}</h3>
-        <div class="mini4">
-          <div><span>Intentos ${i_('intentos')}</span><b>${num(d.intentos)}</b></div>
-          <div><span>Contestadas ${i_('contacto')}</span><b>${num(d.contestadas)}</b><small>contacto ${pct(d.contestadas, d.intentos)}</small></div>
-          <div><span>Efectivas ${i_('efectividad')}</span><b>${num(d.efectivas)}</b><small>efectividad ${pct(d.efectivas, d.contestadas)}</small></div>
-          <div><span>Rechazos ${i_('rechazo')}</span><b>${num(d.rechazos)}</b><small>rechazo ${pct(d.rechazos, d.contestadas)}</small></div>
-        </div></section>
-      <section class="panel c-semaforo"><h3>Semáforo ${i_('semaforo')}</h3>
-        <ul class="semaforo">${['cumplida', 'aldia', 'riesgo', 'atrasado', 'inicio'].filter(k => k !== 'cumplida' || cuenta(k)).map(k => `<li>${pill(k)}<b>${cuenta(k)}</b></li>`).join('')}</ul>
-        <p class="nota">Municipios, comparados con lo esperado a hoy.</p></section>
-      <section class="panel c-pagos"><h3>Pagos ${i_('pagos')}</h3>
-        <div class="cifra"><b>$${num(d.pagos_total)}</b></div>
-        <p class="nota">Comprometidos a la fecha, todo el campo${d.efectivas_sin_tarifa ? ` · <span class="error">${d.efectivas_sin_tarifa} efectivas sin tarifa</span>` : ''}</p></section>
+        <div class="barra-avance" role="img" aria-label="${num(ef)} de ${num(meta)}"><i style="width:${Math.min(100, ef / meta * 100)}%"></i>${esperado != null ? `<b class="marca" style="left:${Math.min(100, esperado / meta * 100)}%"></b>` : ''}</div>
+        <p class="nota">${dif == null ? '' : dif >= 0 ? `<span class="bien">▲ ${num(dif)} por encima</span> de lo esperado a hoy (${num(esperado)})` : `<span class="mal">▼ ${num(-dif)} por debajo</span> de lo esperado a hoy (${num(esperado)})`}</p></section>
+      <section class="panel"><h3>Ritmo ${i_('ritmo')}</h3>
+        <div class="cifra"><b>${ritmo ?? '—'}</b><span>efectivas/día<br>necesarias</span></div>
+        <p class="nota">Actual: <b>${promedio == null ? '—' : promedio.toFixed(1).replace('.', ',')}</b>/día · quedan <b>${d.dias_restantes ?? '—'}</b> días hasta el ${fFin}</p></section>
+      <section class="panel"><h3>Contacto ${i_('contacto')}</h3>
+        <div class="cifra"><b>${pct(d.contestadas, d.intentos)}</b><span>contesta</span></div>
+        <p class="nota"><b>${num(d.contestadas)}</b> de ${num(d.intentos)} intentos, en el rango</p></section>
+      <section class="panel"><h3>Efectividad ${i_('efectividad')}</h3>
+        <div class="cifra"><b>${pct(d.efectivas, d.contestadas)}</b><span>de las contestadas</span></div>
+        <p class="nota"><b>${num(d.efectivas)}</b> efectivas · rechazo ${pct(d.rechazos, d.contestadas)}, en el rango</p></section>
+      <section class="panel"><h3>Pagos ${i_('pagos')}</h3>
+        <div class="cifra"><b class="din">$${num(d.pagos_total)}</b></div>
+        <p class="nota">Comprometidos a la fecha${d.efectivas_sin_tarifa ? ` · <span class="error">${d.efectivas_sin_tarifa} sin tarifa</span>` : ''}</p></section>
     </div>
     <div class="g-fila g-mapa">
-      <section class="panel"><h3>Mapa de campo · Oriente antioqueño ${chip('Todo el campo')}</h3><p class="nota">Cada municipio, según sus efectivas frente a lo esperado a hoy (los mismos estados del semáforo).</p>
-        ${mapaMunicipios(muns, frac)}</section>
-      <section class="panel"><h3>Municipios: efectivas frente a la cuota ${chip('Todo el campo')}</h3><p class="nota">Cuota proporcional a la población (DANE). La raya marca lo esperado a hoy.</p>
-        <div class="tabla-mun"><table class="tabla-tab"><thead><tr><th>Municipio</th><th class="num">Intentos</th><th class="num">Efectivas</th><th class="barra-col">Avance de la cuota</th><th>Estado</th></tr></thead><tbody>
+      <section class="panel p-mapa"><div class="cab-mapa"><div><h3>Mapa de campo · Oriente antioqueño ${chip('Todo el campo')}</h3>
+          <p class="nota">Cada municipio frente a lo esperado a hoy. Pase el cursor para ver el detalle.</p></div>
+          <ul class="semaforo-h">${ORDEN_EST.map(k => `<li title="${esc(AYUDA.semaforo)}"><i style="background:${ESTADOS[k].f}"></i>${ESTADOS[k].t}<b>${cuenta(k)}</b></li>`).join('')}</ul></div>
+        ${mapa}
+        <p class="fuente">Límites municipales: DANE. Cuotas proporcionales a la población.</p></section>
+      <div class="col-der">
+        <section class="panel"><h3>Avance acumulado ${chip('Todo el campo')}</h3><p class="nota">Encuestas efectivas día a día frente al ritmo que lleva a la meta.</p>${curvaAvance(ex.acumulado, t, meta)}</section>
+        <section class="panel"><h3>Municipios que requieren atención</h3><p class="nota">Los más atrasados frente a lo esperado, con su cuota.</p>
+          ${(() => { const lista = est.filter(m => m.est === 'atrasado' || m.est === 'riesgo').sort((a, b) => (a.efectivas / (a.cuota * (frac || 1))) - (b.efectivas / (b.cuota * (frac || 1))) || b.cuota - a.cuota).slice(0, 6);
+            return lista.length ? `<ul class="atencion">${lista.map(m => `<li><span>${esc(m.municipio)}</span><span class="mbar"><i style="width:${Math.min(100, m.efectivas / m.cuota * 100)}%"></i>${frac != null ? `<b style="left:${frac * 100}%"></b>` : ''}</span><span class="v">${num(m.efectivas)}/${num(m.cuota)}</span>${pill(m.est)}</li>`).join('')}</ul>` : '<p class="nota bien">Ningún municipio está atrasado.</p>'; })()}
+        </section>
+      <section class="panel"><h3>Cuándo contesta la gente ${chip('Rango')}</h3><p class="nota">Porcentaje de intentos contestados por día y hora. Más oscuro: contesta más.</p>${calorHoras(ex.horas)}</section>
+      </div>
+    </div>
+    <section class="panel g-flujo"><h3>Flujo de las llamadas ${chip('Rango')}</h3><p class="nota">Qué pasa con cada número marcado: el grosor de cada corriente es la cantidad de intentos.</p>${flujoLlamadas(d)}</section>
+    <section class="panel g-munis"><h3>Municipios: efectivas frente a la cuota ${chip('Todo el campo')}</h3><p class="nota">La raya naranja marca lo esperado a hoy.</p>
+        <div class="tabla-mun"><table class="tabla-tab"><thead><tr><th>Municipio</th><th class="num">Intentos</th><th class="num">Efectivas</th><th class="barra-col">Cuota</th><th>Estado</th></tr></thead><tbody>
         ${est.map(m => `<tr><td>${esc(m.municipio)}</td><td class="num">${num(m.intentos)}</td><td class="num"><b>${num(m.efectivas)}</b> / ${num(m.cuota)}</td>
           <td class="barra-col"><span class="mbar"><i style="width:${m.cuota ? Math.min(100, m.efectivas / m.cuota * 100) : 0}%"></i>${frac != null && m.cuota ? `<b style="left:${frac * 100}%"></b>` : ''}</span><small>${pct(m.efectivas, m.cuota)}</small></td>
           <td>${pill(m.est)}</td></tr>`).join('')}
         </tbody></table></div></section>
-    </div>
-    <div class="g-fila g-dos">
-      <section class="panel"><h3>Embudo de gestión ${chip('Rango')}</h3><p class="nota">De cada número marcado, cuántos contestan y cuántos terminan la encuesta.</p>
-        <div class="embudo2">
-          <div><span>Intentos</span><i style="width:100%"></i><b>${num(d.intentos)}</b></div>
-          <div><span>Contestadas</span><i style="width:${d.intentos ? Math.max(1.5, d.contestadas / d.intentos * 100) : 0}%"></i><b>${num(d.contestadas)} <small>${pct(d.contestadas, d.intentos)}</small></b></div>
-          <div class="ok"><span>Efectivas</span><i style="width:${d.intentos ? Math.max(1.5, d.efectivas / d.intentos * 100) : 0}%"></i><b>${num(d.efectivas)} <small>${pct(d.efectivas, d.intentos)} de intentos · ${pct(d.efectivas, d.contestadas)} de contestadas</small></b></div>
-        </div>
-        <p class="nota" style="margin-top:.8rem">Duración media de una efectiva: <b>${fmtDur(d.dur_efectiva) || '—'}</b>${d.no_coincide ? ` · <span class="error">${num(d.no_coincide)} marcadas «No coincide»</span>` : ''}</p></section>
-      <section class="panel"><h3>Por qué no se logra ${i_('fallas')} ${chip('Rango')}</h3><p class="nota">Resultados de los intentos sin encuesta, de mayor a menor.</p>
-        <div class="filas-barra">${[['No contesta', d.no_contesta], ['Buzón / apagado', d.buzon], ['Ocupado', d.ocupado], ['Rechazo', d.rechazos], ['Fuera de servicio', d.fuera_servicio], ['Número errado', d.numero_errado]].sort((a, b) => (b[1] || 0) - (a[1] || 0)).map(([n, v]) => filaBarra(n, v || 0, fallasMax)).join('')}</div></section>
-    </div>
-    <section class="panel g-dia"><h3>Por día ${chip('Rango')}</h3>${graficaDias(d.por_dia || [], ['intentos', 'contestadas', 'efectivas'])}</section>
-    <section class="panel g-enc"><h3>Rendimiento de encuestadores ${chip('Rango')}</h3><p class="nota">Toque una fila para ver el tablero de esa persona.</p>
-      <div style="overflow-x:auto"><table class="tabla-tab"><thead><tr><th>Nombre</th><th class="num">Intentos</th><th class="num">Contestadas</th><th class="num">Efectivas</th><th class="num">Efectividad</th><th class="num">Rechazos</th><th class="num">Pago</th><th>Estado</th></tr></thead><tbody>
-      ${encs.map(e => `<tr data-persona="${e.id}" data-nombre="${esc(e.nombre)}"><td>${esc(e.nombre)}</td><td class="num">${num(e.intentos)}</td><td class="num">${num(e.contestadas)}</td><td class="num"><b>${num(e.efectivas)}</b></td><td class="num">${pct(e.efectivas, e.contestadas)}</td><td class="num">${num(e.rechazos)}</td><td class="num">${e.tarifa == null ? '<span class="error">sin tarifa</span>' : '$' + num(e.pagos)}</td>
-        <td>${!e.activo ? '<span class="pill st-neutro">Inactivo</span>' : e.intentos ? '<span class="pill st-ok"><b aria-hidden="true">●</b>Llamando</span>' : '<span class="pill st-neutro"><b aria-hidden="true">○</b>Sin llamadas</span>'}</td></tr>`).join('') || '<tr><td colspan="8" class="nota">Aún no hay encuestadores.</td></tr>'}
-      </tbody>${encs.length ? `<tfoot><tr><td>Total</td><td class="num">${num(d.intentos)}</td><td class="num">${num(d.contestadas)}</td><td class="num">${num(d.efectivas)}</td><td class="num">${pct(d.efectivas, d.contestadas)}</td><td class="num">${num(d.rechazos)}</td><td class="num">$${num(pagoRango)}</td><td></td></tr></tfoot>` : ''}</table></div></section>
+    <section class="panel g-enc"><h3>Rendimiento de encuestadores ${chip('Rango')}</h3><p class="nota">La línea muestra las efectivas por día. Toque una fila para ver el tablero de esa persona.</p>
+      <div style="overflow-x:auto"><table class="tabla-tab"><thead><tr><th>Nombre</th><th>Efectivas por día</th><th class="num">Intentos</th><th class="num">Contacto</th><th class="num">Efectivas</th><th class="num">Efectividad</th><th class="num">Rechazos</th><th class="num">Pago</th><th>Estado</th></tr></thead><tbody>
+      ${encs.map(e => `<tr data-persona="${e.id}" data-nombre="${esc(e.nombre)}"><td>${esc(e.nombre)}</td><td>${sparkline(serieEnc(e.id))}</td><td class="num">${num(e.intentos)}</td><td class="num">${pct(e.contestadas, e.intentos)}</td><td class="num"><b>${num(e.efectivas)}</b></td><td class="num">${pct(e.efectivas, e.contestadas)}</td><td class="num">${num(e.rechazos)}</td><td class="num">${e.tarifa == null ? '<span class="error">sin tarifa</span>' : '$' + num(e.pagos)}</td>
+        <td>${!e.activo ? '<span class="pill st-neutro">Inactivo</span>' : e.intentos ? '<span class="pill st-ok"><b aria-hidden="true">●</b>Llamando</span>' : '<span class="pill st-neutro"><b aria-hidden="true">○</b>Sin llamadas</span>'}</td></tr>`).join('') || '<tr><td colspan="9" class="nota">Aún no hay encuestadores.</td></tr>'}
+      </tbody>${encs.length ? `<tfoot><tr><td>Total</td><td></td><td class="num">${num(d.intentos)}</td><td class="num">${pct(d.contestadas, d.intentos)}</td><td class="num">${num(d.efectivas)}</td><td class="num">${pct(d.efectivas, d.contestadas)}</td><td class="num">${num(d.rechazos)}</td><td class="num">$${num(pagoRango)}</td><td></td></tr></tfoot>` : ''}</table></div>
+      <p class="nota" style="margin-top:.6rem">Duración media de una efectiva: <b>${fmtDur(d.dur_efectiva) || '—'}</b>${d.no_coincide ? ` · <span class="error">${num(d.no_coincide)} efectivas marcadas «No coincide» en la revisión</span>` : ''}</p></section>
     <details class="ajustes-meta panel"><summary>Ajustar meta, fecha final y festivos</summary>
       <div class="filtros"><label>Meta <input type="number" id="meta-total" value="${meta}" min="1" style="width:6rem"></label>
         <label>Último día de campo <input type="date" id="meta-fin" value="${esc(d.fecha_fin || '')}"></label>
