@@ -109,7 +109,8 @@ $('form-clave').onsubmit = async ev => {
 };
 $('btn-salir').onclick = async () => {
   if (S.llamadaAbierta && !confirm('Tiene un intento sin cerrar. ¿Salir de todas formas?')) return;
-  try { S.ua && S.ua.stop(); } catch { }
+  pararUA();
+  try { await sb.rpc('enc_soltar_sip'); } catch { }
   await sb.auth.signOut(); location.reload();
 };
 window.addEventListener('beforeunload', e => { if (S.sesion || S.llamadaAbierta) { e.preventDefault(); e.returnValue = ''; } });
@@ -129,7 +130,46 @@ document.querySelectorAll('#pestanas button').forEach(b => b.onclick = () => {
 // ====================================================================
 function estadoSIP(clase, texto) { const e = $('estado-sip'); e.className = 'sip ' + clase; e.textContent = '● ' + texto; }
 
-function conectarSIP() {
+// Las 6 cuentas de llamadas se prestan a quien está trabajando: se toma una al entrar,
+// se renueva cada minuto mientras la página está a la vista (o hay una llamada) y queda
+// libre para otra persona 5 minutos después de cerrar o dejar la página en segundo plano.
+async function tomarLinea() {
+  const { data, error } = await sb.rpc('enc_tomar_sip');
+  if (error) return undefined;            // falla de red: se reintenta en la siguiente vuelta
+  return data;                             // null = las 6 líneas están en uso
+}
+function pararUA() { try { S.ua && S.ua.stop(); } catch { } S.ua = null; }
+async function vigilarLinea() {
+  const enLlamada = !!(S.sesion || S.llamadaAbierta);
+  if (document.visibilityState !== 'visible' && !enLlamada) return;
+  const l = await tomarLinea();
+  if (l === undefined) return;
+  if (!l) { if (!enLlamada) { pararUA(); S.perfil.sip_usuario = null; estadoSIP('desconectado', 'Las 6 líneas están en uso; reintentando…'); } return; }
+  if (l.sip_usuario !== S.perfil.sip_usuario || !S.ua) {
+    if (enLlamada && S.ua) return;
+    pararUA(); S.perfil.sip_usuario = l.sip_usuario; S.perfil.sip_clave = l.sip_clave; iniciarUA();
+  }
+}
+async function conectarSIP() {
+  const l = await tomarLinea();
+  if (l) { S.perfil.sip_usuario = l.sip_usuario; S.perfil.sip_clave = l.sip_clave; }
+  else { S.perfil.sip_usuario = null; }
+  if (!S.vigilaLinea) {
+    S.vigilaLinea = setInterval(vigilarLinea, 60000);
+    // Con la página en segundo plano no se renueva el préstamo; a los 2 minutos se apaga el
+    // teléfono para no chocar con quien reciba la línea (el servidor la libera a los 5).
+    document.addEventListener('visibilitychange', () => {
+      clearTimeout(S.apagarOculto);
+      if (document.visibilityState === 'visible') return vigilarLinea();
+      S.apagarOculto = setTimeout(() => {
+        if (document.visibilityState !== 'visible' && !S.sesion && !S.llamadaAbierta) { pararUA(); estadoSIP('desconectado', 'En pausa: vuelva a esta pestaña para llamar'); }
+      }, 120000);
+    });
+  }
+  if (!l) { estadoSIP('desconectado', l === null ? 'Las 6 líneas están en uso; reintentando…' : 'Sin conexión; reintentando…'); return; }
+  iniciarUA();
+}
+function iniciarUA() {
   const p = S.perfil;
   if (!p.sip_usuario || !p.sip_clave) { estadoSIP('desconectado', 'Sin cuenta SIP'); return; }
   if (!C.SIP_WSS) { estadoSIP('desconectado', 'Falta SIP_WSS en config.js'); return; }
@@ -962,7 +1002,7 @@ $('eq-crear').onclick = async () => {
     if (errT) alert('El usuario quedó creado, pero no se guardó la tarifa: ' + errT.message);
     ['eq-nombre', 'eq-correo', 'eq-telefono', 'eq-documento', 'eq-tarifa'].forEach(id => $(id).value = '');
     await cargarEquipo();
-    mostrarCredenciales(`Encuestador creado (cuenta de llamadas ${r.sip})`, nombre, r.correo, r.clave);
+    mostrarCredenciales('Encuestador creado (al entrar se le presta una de las 6 líneas libres)', nombre, r.correo, r.clave);
   } catch (e) { $('eq-msg').textContent = e.message; }
   finally { $('eq-crear').disabled = false; }
 };
@@ -983,7 +1023,7 @@ $('tabla-equipo').onclick = async ev => {
   const accion = ev.target.dataset.accion; if (!accion) return;
   const preguntas = {
     desactivar: `¿Desactivar a ${p.nombre || p.correo}? No podrá entrar y su cuenta de llamadas (${p.sip_usuario || 'ninguna'}) queda libre para otra persona. También se cierran sus municipios y sus contactos pendientes quedan libres. Sus llamadas y encuestas se conservan.`,
-    reactivar: `¿Reactivar a ${p.nombre || p.correo}? Se le asigna una cuenta de llamadas libre.`,
+    reactivar: `¿Reactivar a ${p.nombre || p.correo}? Al entrar se le presta una de las 6 líneas libres.`,
     restablecer: `¿Darle una contraseña nueva a ${p.nombre || p.correo}? La actual deja de servir.`
   };
   if (!confirm(preguntas[accion])) return;

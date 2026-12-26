@@ -52,9 +52,8 @@ Deno.serve(async (req) => {
     if (est?.en_encuestas) return error("Ese correo ya está en el equipo de encuestas.");
     if (est?.uid) return error("Ese correo ya tiene cuenta en otra aplicación de Pacífico (por ejemplo Nisaba). No cambié su contraseña ni sus permisos. Use otro correo para el encuestador.");
     if (est?.invitacion_nisaba || est?.admin_plataforma) return error("Ese correo tiene una invitación o un permiso pendiente en Nisaba. Para no darle acceso a la contabilidad, use otro correo.");
-    // Antes de crear nada, confirmar que queda una cuenta de llamadas libre.
-    const { data: ocupadas } = await admin.from("enc_perfiles").select("sip_usuario").not("sip_usuario", "is", null);
-    if ((ocupadas || []).length >= 6) return error("No quedan cuentas de llamadas libres (enc1 a enc6). Desactive a alguien para liberar una.");
+    // Ya no se reserva una cuenta de llamadas al crear: la app presta una de las 6
+    // a quien entra a trabajar y la libera cuando deja de usarla.
 
     const clave = claveTemporal();
     const { data: nuevo, error: e1 } = await admin.auth.admin.createUser({
@@ -68,12 +67,7 @@ Deno.serve(async (req) => {
       telefono: b.telefono || null, documento: b.documento || null,
     });
     if (e2) { await admin.rpc("enc_srv_deshacer_usuario", { p_uid: uid }); return error("No se pudo crear el perfil: " + e2.message); }
-    const { data: sip } = await admin.rpc("enc_srv_asignar_sip", { p_uid: uid });
-    if (!sip) {
-      await admin.rpc("enc_srv_deshacer_usuario", { p_uid: uid });
-      return error("No quedan cuentas de llamadas libres. No se creó el usuario.");
-    }
-    return resp({ ok: true, id: uid, correo, clave, sip });
+    return resp({ ok: true, id: uid, correo, clave, sip: null });
   }
 
   if (!b.id) return error("Falta el usuario.");
@@ -92,8 +86,7 @@ Deno.serve(async (req) => {
   if (b.accion === "reactivar") {
     if (p.creado_por_app) await admin.auth.admin.updateUserById(p.id, { ban_duration: "none" });
     await admin.from("enc_perfiles").update({ activo: true }).eq("id", p.id);
-    const { data: sip } = await admin.rpc("enc_srv_asignar_sip", { p_uid: p.id });
-    return resp({ ok: true, sip, aviso: sip ? null : "Quedó activo, pero sin cuenta de llamadas: no hay ninguna libre." });
+    return resp({ ok: true, sip: null, aviso: null });
   }
 
   if (b.accion === "restablecer") {
