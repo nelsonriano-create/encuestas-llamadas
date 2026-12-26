@@ -52,7 +52,8 @@ async function iniciar() {
   await cargarInstrumento();
   cargarMisAsignaciones();
   cargarTablero();
-  conectarSIP();
+  // El supervisor solo toma una línea cuando entra a «Llamar»; así no ocupa una mientras revisa tableros.
+  if (perfil.rol !== 'supervisor') conectarSIP(); else estadoSIP('desconectado', 'Teléfono: entre a «Llamar»');
   restaurarBorrador();
 }
 function mostrarLogin() { $('app').hidden = true; $('vista-login').hidden = false; }
@@ -123,6 +124,7 @@ document.querySelectorAll('#pestanas button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.vista').forEach(v => v.hidden = v.id !== 'vista-' + b.dataset.vista);
   const carga = { tablero: cargarTablero, 'mis-casos': cargarMisCasos, asignacion: cargarAsignacion, avance: cargarAvance, llamadas: cargarLlamadas, equipo: cargarEquipo, liquidacion: cargarLiquidacion, instrumento: mostrarInstrumento }[b.dataset.vista];
   carga && carga();
+  if (b.dataset.vista === 'llamar' && !S.vigilaLinea) conectarSIP();
 });
 
 // ====================================================================
@@ -130,13 +132,13 @@ document.querySelectorAll('#pestanas button').forEach(b => b.onclick = () => {
 // ====================================================================
 function estadoSIP(clase, texto) { const e = $('estado-sip'); e.className = 'sip ' + clase; e.textContent = '● ' + texto; }
 
-// Las 6 cuentas de llamadas se prestan a quien está trabajando: se toma una al entrar,
+// Las cuentas de llamadas (5, las mismas llamadas simultáneas que permite Liwa) se prestan a quien está trabajando: se toma una al entrar,
 // se renueva cada minuto mientras la página está a la vista (o hay una llamada) y queda
 // libre para otra persona 5 minutos después de cerrar o dejar la página en segundo plano.
 async function tomarLinea() {
   const { data, error } = await sb.rpc('enc_tomar_sip');
   if (error) return undefined;            // falla de red: se reintenta en la siguiente vuelta
-  return data;                             // null = las 6 líneas están en uso
+  return data;                             // null = las 5 líneas están en uso
 }
 function pararUA() { try { S.ua && S.ua.stop(); } catch { } S.ua = null; }
 async function vigilarLinea() {
@@ -144,7 +146,7 @@ async function vigilarLinea() {
   if (document.visibilityState !== 'visible' && !enLlamada) return;
   const l = await tomarLinea();
   if (l === undefined) return;
-  if (!l) { if (!enLlamada) { pararUA(); S.perfil.sip_usuario = null; estadoSIP('desconectado', 'Las 6 líneas están en uso; reintentando…'); } return; }
+  if (!l) { if (!enLlamada) { pararUA(); S.perfil.sip_usuario = null; estadoSIP('desconectado', 'Las 5 líneas están en uso; reintentando…'); } return; }
   if (l.sip_usuario !== S.perfil.sip_usuario || !S.ua) {
     if (enLlamada && S.ua) return;
     pararUA(); S.perfil.sip_usuario = l.sip_usuario; S.perfil.sip_clave = l.sip_clave; iniciarUA();
@@ -166,7 +168,7 @@ async function conectarSIP() {
       }, 120000);
     });
   }
-  if (!l) { estadoSIP('desconectado', l === null ? 'Las 6 líneas están en uso; reintentando…' : 'Sin conexión; reintentando…'); return; }
+  if (!l) { estadoSIP('desconectado', l === null ? 'Las 5 líneas están en uso; reintentando…' : 'Sin conexión; reintentando…'); return; }
   iniciarUA();
 }
 function iniciarUA() {
@@ -1002,7 +1004,7 @@ $('eq-crear').onclick = async () => {
     if (errT) alert('El usuario quedó creado, pero no se guardó la tarifa: ' + errT.message);
     ['eq-nombre', 'eq-correo', 'eq-telefono', 'eq-documento', 'eq-tarifa'].forEach(id => $(id).value = '');
     await cargarEquipo();
-    mostrarCredenciales('Encuestador creado (al entrar se le presta una de las 6 líneas libres)', nombre, r.correo, r.clave);
+    mostrarCredenciales('Encuestador creado (al entrar se le presta una de las 5 líneas libres)', nombre, r.correo, r.clave);
   } catch (e) { $('eq-msg').textContent = e.message; }
   finally { $('eq-crear').disabled = false; }
 };
@@ -1023,7 +1025,7 @@ $('tabla-equipo').onclick = async ev => {
   const accion = ev.target.dataset.accion; if (!accion) return;
   const preguntas = {
     desactivar: `¿Desactivar a ${p.nombre || p.correo}? No podrá entrar y su cuenta de llamadas (${p.sip_usuario || 'ninguna'}) queda libre para otra persona. También se cierran sus municipios y sus contactos pendientes quedan libres. Sus llamadas y encuestas se conservan.`,
-    reactivar: `¿Reactivar a ${p.nombre || p.correo}? Al entrar se le presta una de las 6 líneas libres.`,
+    reactivar: `¿Reactivar a ${p.nombre || p.correo}? Al entrar se le presta una de las 5 líneas libres.`,
     restablecer: `¿Darle una contraseña nueva a ${p.nombre || p.correo}? La actual deja de servir.`
   };
   if (!confirm(preguntas[accion])) return;
