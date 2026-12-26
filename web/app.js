@@ -577,7 +577,9 @@ async function cargarAsignacion() {
   selE.innerHTML = '<option value="">— elija —</option>' + encs.map(p => `<option value="${p.id}">${esc(p.nombre || p.correo)}</option>`).join('');
   selE.value = vE;
   const selM = $('asig-municipio'), vM = selM.value;
-  selM.innerHTML = '<option value="">— elija —</option>' + munisAlfa.map(m => `<option value="${esc(m)}">${esc(m)} (${(R[m] || {}).libres || 0} libres)</option>`).join('');
+  // Un municipio con asignación activa no aparece hasta que se cierre (salvo «Sin reporte», que es una bolsa general).
+  const ocupados = new Set(activas.filter(x => x.municipio !== 'Sin reporte').map(x => x.municipio));
+  selM.innerHTML = '<option value="">— elija —</option>' + munisAlfa.filter(m => !ocupados.has(m)).map(m => `<option value="${esc(m)}">${esc(m)} (${(R[m] || {}).libres || 0} libres)</option>`).join('');
   selM.value = vM;
   const cumplidas = activas.filter(x => x.efectivas >= x.meta);
   $('asig-avisos').innerHTML = cumplidas.map(x => `<div class="aviso">✔ <b>${esc(x.nombre_encuestador)}</b> cumplió la meta en <b>${esc(x.municipio)}</b> (${x.efectivas} de ${x.meta}). Puede cerrarlo y asignarle otro municipio, o dejarlo seguir.</div>`).join('');
